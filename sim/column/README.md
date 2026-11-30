@@ -137,5 +137,5 @@ terminating signal, elapsed time, peak RSS and last diagnostic.
 | Path | What |
 |---|---|
 | `tb/`, `requests/` | Generated benches and `klt sim` requests (`*.probe.request.json` = single-corner local probes; `tb/pex/`, `requests/pex/` = the matched-DUT PEX pair) |
-| `lib/` | `make_column_tb.py`, `check_probe.py`, `test_check_probe.py`, `check_pex_probe.py`, `make_column_record.py` |
+| `lib/` | `make_column_tb.py`, `check_probe.py`, `test_check_probe.py`, `check_pex_probe.py`, `make_column_record.py`, `snm_pex.py`, `test_snm_pex.py` |
 | `corners/`, `records/` | Append-only evidence: compressed `klt sim` reports and dated records |
