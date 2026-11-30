@@ -1,7 +1,8 @@
 """sky130 PDK-derived constants shared by the bitcell and the compiler generators.
 
 Imported by design/bitcell/gen_bitcell.py, design/bitcell/gen_schematic.py,
-design/compiler/gen_layout.py and design/compiler/gen_schematic.py. Everything
+design/compiler/gen_layout.py, design/compiler/layout_cells.py and
+design/compiler/gen_schematic.py. Everything
 here is a foundry fact rather than a design choice -- the GDS layer numbers, the
 rules used as drawing enclosures, and the ad/as/pd/ps/nrd/nrs formula the PDK
 symbols would otherwise derive with expr() -- except for the repo write
