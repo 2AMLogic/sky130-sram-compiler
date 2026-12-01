@@ -248,9 +248,15 @@ class RecordProseTracksLadder(unittest.TestCase):
             with self.subTest(literal=old):
                 self.assertNotIn(old, text)
 
-    def regenerate_margin_record(self):
+    def regenerate_margin_record(self, mc=False):
+        """With `mc`, the record also carries a Monte Carlo section: `--mc-read` with three samples of
+        one `_mm` point plus `--mc-report-read`, the path the run-specific limits were written for."""
         def snm_for(path, pair):
-            return ((0.1, 0.2), (0.3, 0.4))
+            # Varies per _mc sample so the Monte Carlo table has a non-zero sigma; the read/hold
+            # artifacts (no _mc suffix) all answer sample 0.
+            name = pathlib.Path(path).parent.name
+            i = int(name.rsplit("_mc", 1)[1]) if "_mc" in name else 0
+            return ((0.1, 0.2), (0.3 + 0.01 * i, 0.4 + 0.01 * i))
 
         p = mock.patch.object(sys.modules["snm_from_artifacts"], "snm_for", snm_for, create=True)
         p.start()
@@ -270,6 +276,14 @@ class RecordProseTracksLadder(unittest.TestCase):
                     "--read", str(files["read"]), str(tmp / "art-read"),
                     "--hold", str(files["hold"]), str(tmp / "art-hold"),
                     "--write", str(files["write"])]
+            if mc:
+                for i in range(3):  # the stubbed snm_for never opens these; mc_stats globs for them
+                    d = tmp / "art-mc" / f"tt_mm_1p800V_25C_mc{i}"
+                    d.mkdir(parents=True)
+                    (d / "waveform.raw.json").write_text("{}")
+                files["mcrep"] = tmp / "mc-read.json"
+                files["mcrep"].write_text(json.dumps({"corners": [], "environment": {"monte_carlo": {"n": 3}}}))
+                argv += ["--mc-read", str(tmp / "art-mc"), "--mc-report-read", str(files["mcrep"])]
             with mock.patch.object(sys, "argv", argv):
                 make_record.main()
             return out.read_text()
@@ -282,6 +296,30 @@ class RecordProseTracksLadder(unittest.TestCase):
         for old in ("/32", "33-level", "51 mV", "62 mV", "56 mV"):
             with self.subTest(literal=old):
                 self.assertNotIn(old, text)
+
+    def test_margin_record_limits_carry_no_run_specific_claim(self):
+        """Issue #260: the limits block baked three claims of the October run into every record -- no
+        write Monte Carlo, "60 samples at 6 points", no negative control or `klt yield` report -- each
+        contradicted by a later committed record. Only what holds for every run is prose; the sample
+        count is the table's, derived from the inputs. Both directions, on both paths."""
+        gone = ("no Monte Carlo was run on write margin",
+                "60 samples at 6 points",
+                "not the full 45",
+                "No negative control and no `klt yield` report")
+        kept = ("Graded margin is `eye_snm`", "not gf180-sram's bisection",
+                "Monte Carlo covers read and hold SNM only.",
+                "a consistency check, not gf180-sram's exact mismatch-off rerun",
+                "they model no layout parasitics (no PEX)", "options.stage_model_inputs")
+        for mc in (False, True):
+            text = self.regenerate_margin_record(mc=mc)
+            if mc:
+                self.assertIn("| tt_mm_1p800V_25C | 3 | 0 |", text)  # n is the table's, from the inputs
+            for old in gone:
+                with self.subTest(mc=mc, literal=old):
+                    self.assertNotIn(old, text)
+            for limit in kept:
+                with self.subTest(mc=mc, limit=limit):
+                    self.assertIn(limit, text)
 
     def regenerate_controls_record(self):
         # The `klt yield` step is stubbed into its error branch: the note quoting the failure is the
