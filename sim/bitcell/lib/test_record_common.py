@@ -304,9 +304,10 @@ class RecordProseTracksLadder(unittest.TestCase):
         count is the table's, derived from the inputs. Both directions, on both paths."""
         gone = ("no Monte Carlo was run on write margin",
                 "60 samples at 6 points",
+                "not the full 45",
                 "No negative control and no `klt yield` report")
         kept = ("Graded margin is `eye_snm`", "not gf180-sram's bisection",
-                "Monte Carlo covers read and hold SNM only",
+                "Monte Carlo covers read and hold SNM only.",
                 "a consistency check, not gf180-sram's exact mismatch-off rerun",
                 "they model no layout parasitics (no PEX)", "options.stage_model_inputs")
         for mc in (False, True):

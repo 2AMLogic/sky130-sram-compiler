@@ -158,7 +158,7 @@ def main():
           "`eye_snm` 0.4419 V matches an independent series-noise-source SPICE probe (0.4410 V, single local ngspice run) while the pinned script says 0.572 V.",
           f"- Write margin is the 2 ns write-trip ladder (resolution VDD/{LADDER - 1}), not gf180-sram's bisection (`klt sim` owns the `.control` block). "
           "The worst corner is the thinnest margin in the set.",
-          "- Monte Carlo covers read and hold SNM only, not the full 45. "
+          "- Monte Carlo covers read and hold SNM only. "
           "The \"deterministic corner\" column is the matching non-mismatch corner, a consistency check, not gf180-sram's exact mismatch-off rerun.",
           "- Read/hold use decoupled half-cell fixtures whose sizes come from the same `sizing.json` as the schematic and layout; they model no layout parasitics (no PEX).",
           "- The fleet image PDK is open_pdks c6d73a3; requests set `options.stage_model_inputs` so the models are shipped from the repo-pinned f6eeac7 install (worker `pdk.models_staged` is reported in the gz reports).",
