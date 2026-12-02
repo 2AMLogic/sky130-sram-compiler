@@ -75,40 +75,4 @@ klt extract --deck sky130 --top sram_ctrl -o "$O/flat.spice" --format json layou
   > "$O/flat.json" 2> "$O/flat.err" || true
 [ -z "$report" ] || cp "$O/post.lvs.json" "$report"
 echo "cell census, synthesized -> post-route (differences only):"; cat "$O/census.txt"
-python3 -I - "$O" <<'PY'
-import collections, json, sys
-o = sys.argv[1]
-res = {}
-for k, want in (("post", "match"), ("synth", "(not gating)"), ("neg", "mismatch")):
-    try:
-        d = json.load(open(f"{o}/{k}.lvs.json"))
-    except Exception as e:
-        print(f"{k:6s} NO REPORT ({e}); see {o}/{k}.err")
-        res[k] = None
-        continue
-    c = d.get("counts", {})
-    pc, bv = d.get("power_connectivity", {}), d.get("body_verification", {})
-    print(f"{k:6s} engine={d.get('engine')} status={d.get('status')} (expected {want})",
-          {n: (c[n]["layout"], c[n]["reference"], c[n]["matched"]) for n in c if n != "devices"},
-          dict(d.get("category_counts", {})))
-    print(f"{'':6s} power_connectivity={pc.get('status')} findings={[(f['rule'], f['pin']) for f in pc.get('findings', [])]}"
-          f" body_verification={bv.get('status')}")
-    res[k] = d
-bulk = collections.Counter()
-try:
-    for ln in open(f"{o}/flat.spice").read().replace("\n+", " ").splitlines():
-        if ln.startswith("M"):
-            p = ln.split()
-            bulk[(p[5], p[4])] += 1
-except OSError:
-    pass
-print("flat transistor-level extraction, (device class, bulk net) -> count:", dict(bulk))
-post, neg = res.get("post"), res.get("neg")
-if post is None or post.get("status") != "match":
-    sys.exit(3)
-if post["power_connectivity"]["status"] == "mismatch":
-    print("power_connectivity is `mismatch`: T1 item 4 (digital) is NOT satisfied")
-    sys.exit(4)
-if neg is None or neg.get("status") != "mismatch":
-    sys.exit(5)
-PY
+python3 -I "$repo/design/lvs_report.py" control "$O"
