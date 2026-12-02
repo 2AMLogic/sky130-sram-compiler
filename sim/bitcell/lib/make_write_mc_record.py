@@ -196,6 +196,15 @@ def main():
         L += ["## Conclusion", "",
               f"{total_noflip} of {total_valid} valid samples failed to flip. "
               "This record lacks the determinism control, negative control and `klt yield` report required for a graded yield claim.", ""]
+    else:
+        # A short run used to get no Conclusion at all (issue #267), so an observed no-flip showed only in
+        # the table's `no-flip` column. The count is the observed one on every path; a short run says it
+        # is partial rather than implying the requested n was reached.
+        L += ["## Conclusion", "",
+              f"{total_noflip} of {total_valid} valid samples failed to flip. "
+              f"The run is partial: {mc.get('n')} samples were requested per point and fewer valid ladders landed at "
+              f"{len(short)} of {len(covered)} points, so this count is not a complete result. "
+              "This record lacks the determinism control, negative control and `klt yield` report required for a graded yield claim.", ""]
     if cmp_lines:
         bmc = reps[0]["environment"].get("monte_carlo", {})
         seed_note = (f"The request and seed {mc.get('seed')} are unchanged, so a re-run index is the same mismatch draw."
