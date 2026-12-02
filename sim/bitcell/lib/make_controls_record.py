@@ -6,7 +6,7 @@ Usage: make_controls_record.py --id <id> --out <record.md> --evidence <dir> --ba
          --det <report> --neg <report>
          [--neg-read <artifacts-dir> <report> --neg-hold <artifacts-dir> <report>]
 
-Also writes the n=60 baseline lower-bound trip voltages as a `klt yield` sample-set document next to the record
+Also writes the baseline lower-bound trip voltages as a `klt yield` sample-set document next to the record
 evidence and runs `klt yield` on it; if klt reports an error (e.g. the missing native extension), the record quotes it
 and carries no yield numbers -- nothing is hand-computed in its place.
 
@@ -30,10 +30,9 @@ import sys
 
 here = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(here))
-import make_record as mr  # noqa: E402
 from make_tb import DET_N, NEG_N, NEG_SCALE, NEG_SEED  # noqa: E402
-from make_write_mc_record import merge, stats  # noqa: E402
-from record_common import LADDER, git_short_sha, klt_version_local, klt_version_of, load, save_gz_json, write_ladder  # noqa: E402
+from make_write_mc_record import display_path, merge, sampling_error, stats  # noqa: E402
+from record_common import LADDER, git_short_sha, klt_version_local, klt_version_of, load, mc_stats, save_gz_json, write_ladder  # noqa: E402
 
 repo = here.parents[2]
 SIGMA_RATIO_MIN = 2.0
@@ -51,6 +50,25 @@ def mean_sigma(v):
 
 def detected(base_sigma, base_z, ctl_sigma, ctl_z):
     return ctl_sigma >= SIGMA_RATIO_MIN * base_sigma and ctl_z <= Z_RATIO_MAX * base_z
+
+
+def n_span(counts):
+    """Per-point sample counts as the record names them: the one count when every point has the same, else 'smallest to largest'."""
+    counts = sorted(counts) or [0]
+    return str(counts[0]) if counts[0] == counts[-1] else f"{counts[0]} to {counts[-1]}"
+
+
+def axes(points):
+    """'(fs_mm / sf_mm at 1.62 / 1.98 V and -40 / 125 C)': the process, VDD and temperature axes of (process, VDD, T) points."""
+    procs, vdds, temps = zip(*points)
+    return (f"({' / '.join(sorted(set(procs)))} at {' / '.join(f'{v:.2f}' for v in sorted(set(vdds)))} V and "
+            f"{' / '.join(str(t) for t in sorted(set(temps)))} C)")
+
+
+def snm_point(name):
+    """(process, VDD, temperature) of a read/hold point name such as tt_mm_1p620V_125C."""
+    m = re.fullmatch(r"([a-z]{2}_mm)_(\d+)p(\d+)V_(-?\d+)C", name)
+    return m[1], int(m[2]) + int(m[3]) / 10 ** len(m[3]), int(m[4])
 
 
 def parse_base_snm(record):
@@ -132,6 +150,15 @@ def main():
     bpts, _, _ = stats(merge(base_reps))
     dpts, dfail, _ = stats(det_rep["corners"])
     npts, nfail, _ = stats(neg_rep["corners"])
+    # Everything the prose says about the baseline is read from these inputs, never spelled in: the
+    # request's n and seed, and the valid samples per point (a short run lands fewer than requested).
+    base_mc = base_reps[-1]["environment"].get("monte_carlo", {})
+    base_seed = base_mc.get("seed")
+    base_counts = [len(v) for v in bpts.values()]
+    base_noflip = sum(1 for v in bpts.values() for k, _ in v if k < 0)
+    base_total = sum(base_counts)
+    tested = [k for k in bpts if len(npts.get(k, [])) >= 3]  # the points the write detection test actually compares
+    ctl_counts, cmp_base_counts = [len(npts[k]) for k in tested], [len(bpts[k]) for k in tested]
 
     # --- determinism
     drows, dok = [], True
@@ -169,7 +196,7 @@ def main():
     for nm, x in extra:
         if not x:
             continue
-        pts = mr.mc_stats(sorted(pathlib.Path(x[0]).glob("klt-sim-*")))  # one artifacts dir per batch job
+        pts = mc_stats(sorted(pathlib.Path(x[0]).glob("klt-sim-*")))  # one artifacts dir per batch job
         rows = ["| point | n | extract fail | baseline mean / sigma (V) | control mean / sigma (V) | baseline sigmas to 0 | control sigmas to 0 | control min (V) | detected |",
                 "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
         for p, v in sorted(pts.items()):
@@ -202,42 +229,64 @@ def main():
             break
         except ValueError:
             pass
+    ydesc = (f"the {len(ydoc['measurements'])} points x {len(ydoc['measurements'][0]['samples'])} lower-bound trip voltages "
+             f"of the baseline, seed {base_seed}, limit min 0 V")
     if "error" in yout:
         yield_note = (f"`klt yield` did not run: `{yout['error']['message']}` (klt `{klt_local}`). No yield, interval or Cpk is "
-                      "reported here and none is hand-computed in its place. Known gap: 2AMLogic/klayout-tools#2900 (the documented "
-                      "`klayout-tools[yield]` install path does not resolve; `klt-yield-native` is not on the package index). "
-                      f"The input is committed (`{ev.name}/{ypath.name}`: the {len(ydoc['measurements'])} points x "
-                      f"{len(ydoc['measurements'][0]['samples'])} lower-bound trip voltages of the n=60 baseline, seed 20261018, limit min 0 V; "
-                      f"a no-flip sample would enter as -VDD/{LADDER - 1}; there are none) so the report can be produced where the extension is installed: "
+                      "reported here and none is hand-computed in its place. "
+                      f"The input is committed (`{ev.name}/{ypath.name}`: {ydesc}; a no-flip sample enters as -VDD/{LADDER - 1}: "
+                      f"{base_noflip} of {base_total} baseline samples) so the report can be produced where the extension is installed: "
                       f"`klt yield {ev.name}/{ypath.name} --format json`. Known related: klayout-tools#2909 (quantised sample sets, "
                       "relevant here because the ladder values take few distinct levels).")
     else:
         keep_yield = ev / "write_trip_baseline.yield.json"
         keep_yield.write_text(json.dumps(yout, indent=1) + "\n")
-        yield_note = (f"`klt yield` (klt `{klt_local}`) ran on `{ev.name}/{ypath.name}` (n=60 per point, seed 20261018, limit min 0 V); "
+        yield_note = (f"`klt yield` (klt `{klt_local}`) ran on `{ev.name}/{ypath.name}` ({ydesc}); "
                       f"full output in `{ev.name}/{keep_yield.name}`:\n\n```json\n{json.dumps(yout, indent=1)[:6000]}\n```")
 
     klt = klt_version_of(det_rep)
+    base_record = display_path(a.base_record)
+    reports = ", ".join(f"`{display_path(r)}`" for r in a.base_reports)
+    merge_note = (", merged by `corner_id` with the first valid ladder kept (rule of `make_write_mc_record.py`)"
+                  if len(base_reps) > 1 else "")
+    snm_ctls = [nm for nm, x in extra if x]
+    det_result = (f"all {len(drows)} points reproduce the deterministic k*" if dok
+                  else "AT LEAST ONE POINT DOES NOT REPRODUCE the deterministic k* (see NO rows)")
+    # The sampling error is stated at the smallest n valid of each side (the larger error), over the
+    # compared points; a short run leaves fewer valid samples than requested, so the counts come from
+    # the reports, not NEG_N.
+    ctl_err, base_err = sampling_error(min(ctl_counts, default=0)), sampling_error(min(cmp_base_counts, default=0))
+    uniform = len(set(ctl_counts)) <= 1 and len(set(cmp_base_counts)) <= 1
+    compare = ""
+    if tested:
+        compare = (f" The write-trip detection test compares the control's sigma (n = {n_span(ctl_counts)} valid samples) against "
+                   f"the baseline's (n = {n_span(cmp_base_counts)}), relative sampling error about 1/sqrt(2(n-1))"
+                   + (f" = {ctl_err:.0f} % and {base_err:.0f} %{'' if uniform else ' at the smallest n of each'}."
+                      if ctl_err and base_err else "."))
+    snm_limit = ""
+    if snm_det:
+        snm_limit = (f", and the read/hold controls cover {len(snm_det)} of the baseline's read/hold MC points "
+                     f"{axes(snm_point(p) for p in {p for _, p in snm_det})}.")
     L = [f"# Bitcell Monte Carlo controls record {a.id} ({git})", "",
          "Issue: 2AMLogic/sky130-sram-compiler#19 (follows #14, #7). Append-only: add a new dated record, never edit this one. "
-         "`2026-10-18-write-mc-complete.md` and `20261018-040941-91ba071.md` are not edited; this record supplies the controls "
-         "their Limits sections say are missing.", "",
+         f"The baseline record `{base_record}` is not edited; this record supplies the controls its Limits section says are missing.", "",
          "## Provenance", "",
          f"- klt: {klt}; backend: batch fleet; models staged from the repo-pinned PDK (`options.stage_model_inputs`)",
          f"- determinism control: request `sim/bitcell/requests/mc_write_trip_det.request.json`, testbench `tb/mc_write_trip_det.sp` "
          f"(the baseline ladder with `.param mc_mm_switch=0` after the `_mm` library section), n={DET_N} per point, "
          f"report `{ev.name}/mc_write_trip_det.report.json.gz`",
          f"- write negative control: request `mc_write_trip_neg.request.json`, testbench `tb/mc_write_trip_neg.sp`, n={NEG_N} per point, "
-         f"seed {NEG_SEED} (baseline seed 20261018), mismatch sigma x{NEG_SCALE}, report `{ev.name}/mc_write_trip_neg.report.json.gz`",
-         f"- read / hold negative control: requests `mc_read_snm_neg` / `mc_hold_snm_neg`, n={NEG_N} per point, seed {NEG_SEED}, "
-         f"mismatch sigma x{NEG_SCALE}, same 6 points as the baseline",
-         f"- mismatch scaling mechanism: the sky130 `_mm` sections sample `param = nominal + MC_MM_SWITCH * AGAUSS(0,1,1) * "
-         f"(<device>__<param>_slope / sqrt(l*w*mult))`; the negative-control testbenches multiply every non-zero slope of "
-         f"nfet_01v8 and pfet_01v8 (pinned open_pdks f6eeac7 `*__mismatch.corner.spice`) by `mm_scale = {NEG_SCALE}` with `.param` "
-         "lines placed after the klt-injected `.lib`. klt has no first-class knob for this (filed as 2AMLogic/klayout-tools#3942).",
-         "- baseline: n=60 per point write-trip MC (seed 20261018) from `corners/20261018-write-mc/` merged with "
-         "`corners/20261018-write-mc-complete/` (rule of `make_write_mc_record.py`), and the read/hold MC tables of "
-         "`records/20261018-040941-91ba071.md`; neither was re-run.", ""]
+         f"seed {NEG_SEED} (baseline seed {base_seed}), mismatch sigma x{NEG_SCALE}, report `{ev.name}/mc_write_trip_neg.report.json.gz`"]
+    if snm_ctls:
+        L.append(f"- {' / '.join(snm_ctls)} negative control: requests "
+                 f"{' / '.join(f'`mc_{nm}_snm_neg`' for nm in snm_ctls)}, n={NEG_N} per point, seed {NEG_SEED}, "
+                 f"mismatch sigma x{NEG_SCALE}, at {len(snm_det)} of the baseline's read/hold MC points")
+    L += [f"- mismatch scaling mechanism: the sky130 `_mm` sections sample `param = nominal + MC_MM_SWITCH * AGAUSS(0,1,1) * "
+          f"(<device>__<param>_slope / sqrt(l*w*mult))`; the negative-control testbenches multiply every non-zero slope of "
+          f"nfet_01v8 and pfet_01v8 (pinned open_pdks f6eeac7 `*__mismatch.corner.spice`) by `mm_scale = {NEG_SCALE}` with `.param` "
+          "lines placed after the klt-injected `.lib`. klt has no first-class knob for this (filed as 2AMLogic/klayout-tools#3942).",
+          f"- baseline: n={base_mc.get('n')} per point write-trip Monte Carlo (seed {base_seed}) from {reports}{merge_note}, "
+          f"and the read/hold MC tables of `{base_record}`; neither was re-run.", ""]
     for nm, text in job_log_text.items():
         ids = sorted(set(re.findall(r"batch job (klt-sim-[0-9a-f]+) submitting", text)))
         L.append(f"- fleet jobs, {nm} ({len(ids)}): " + ", ".join(f"`{i}`" for i in ids))
@@ -257,7 +306,7 @@ def main():
           "## Determinism control (write trip, mismatch off)", "",
           "| process | VDD (V) | T (C) | units | k* of each sample | k* of deterministic corner (45-corner record) | identical and equal |",
           "|---|---:|---:|---:|---|---:|---|"] + drows + ["",
-          f"Result: {'all 8 points reproduce the deterministic k*' if dok else 'AT LEAST ONE POINT DOES NOT REPRODUCE the deterministic k* (see NO rows)'}.", "",
+          f"Result: {det_result}.", "",
           f"## Negative control, write trip (sigma x{NEG_SCALE}, n={NEG_N}, seed {NEG_SEED})", "",
           "Mean / sigma are of the lower-bound trip voltage (V); sigmas-to-failure = mean/sigma against 0 V; no-flip samples enter at 0 V and are counted.", "",
           "| process | VDD (V) | T (C) | units | n valid | no-flip | non-monotone | baseline mean / sigma | control mean / sigma | baseline sigmas | control sigmas | detected |",
@@ -266,13 +315,14 @@ def main():
     if snm_blocks:
         L += [f"## Negative control, read / hold SNM (sigma x{NEG_SCALE}, n={NEG_N}, seed {NEG_SEED})", ""] + snm_blocks
         L += [f"Result: detected at {sum(snm_det.values())} of {len(snm_det)} read/hold points.", ""]
-    L += ["## klt yield (baseline n=60 write trip)", "", yield_note, ""]
+    L += ["## klt yield (baseline write trip)", "", yield_note, ""]
     L += ["## Limits of this record", "",
-          f"- n = {NEG_N} per point for the negative controls and {DET_N} for the determinism control (not the baseline's 60); the detection test compares sigma of {NEG_N} against sigma of 60, relative sampling error about 16 % and 9 %.",
+          f"- n = {NEG_N} per point for the negative controls and {DET_N} for the determinism control (baseline: n = {n_span(base_counts)} "
+          f"valid samples per point).{compare}",
           "- The scaled variant changes mismatch sigma only through the pinned model's slope parameters; it does not change the process corner, the nominal parameters or the topology. A single factor was run, so no sensitivity curve is claimed.",
           "- Under the larger sigma the lower-bound mean can rise rather than fall (fs points): no-flip samples enter at 0 V and the lower bound floors there, so a heavy lower tail is invisible to the mean. Detection is therefore by sigma and sigmas-to-failure, as the criterion says, and the no-flip counts are reported beside them.",
           "- The pass/fail thresholds are this record's own (gf180-sram ratifies none); they are not a yield claim about the bitcell.",
-          "- Write controls cover the same 8 points as the baseline (fs/sf `_mm` x 1.62/1.98 V x -40/125 C) and the read/hold controls the same 6 points (tt/sf/fs `_mm` x 1.62/1.98 V x 125 C).",
+          f"- Write controls cover the same {len(bpts)} points as the baseline {axes(bpts)}{snm_limit or '.'}",
           "- No layout parasitics (no PEX). The fleet image PDK is open_pdks c6d73a3; `options.stage_model_inputs` ships the repo-pinned models.", ""]
     pathlib.Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     pathlib.Path(a.out).write_text("\n".join(L) + "\n")

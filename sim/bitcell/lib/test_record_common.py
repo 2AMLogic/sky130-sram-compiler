@@ -26,12 +26,13 @@ import make_tb  # noqa: E402
 import record_common as rc  # noqa: E402
 import tb_common  # noqa: E402
 
-# make_controls_record -> make_record -> snm_from_artifacts loads the pinned gf180-sram SNM extractor
+# make_record and make_column_record -> snm_from_artifacts load the pinned gf180-sram SNM extractor
 # (sim/build/pinned/, fetched by fetch_pinned.sh), which has nothing to do with the write-trip ladder and
-# is not available in a PDK-free checkout. An attribute-less stub keeps this suite PDK-free and still fails
-# loudly if anything under test ever actually reaches for the extractor -- except for the file access
-# itself: snm_for keeps the real function's open/json.load so a missing or unparseable waveform.raw.json
-# raises exactly what the real writer would (issue #174).
+# is not available in a PDK-free checkout. (make_controls_record no longer reaches it through make_record,
+# issue #268; record_common.mc_stats imports it lazily.) An attribute-less stub keeps this suite PDK-free
+# and still fails loudly if anything under test ever actually reaches for the extractor -- except for the
+# file access itself: snm_for keeps the real function's open/json.load so a missing or unparseable
+# waveform.raw.json raises exactly what the real writer would (issue #174).
 _stub_sfa = types.ModuleType("snm_from_artifacts")
 
 
@@ -102,6 +103,72 @@ def write_mc_record(reports, mc=None, later_mc=None):
 def regenerate_write_mc_record(levels, kstars=(10, 12, 14)):
     text, _ = write_mc_record([[mc_sample(levels, "fs_mm", 1.62, -40, k, i) for i, k in enumerate(kstars)]])
     return text
+
+
+# --base-record for a run that also carried a read SNM Monte Carlo table (one point), so --neg-read has a
+# baseline row to look up; parse_base_snm reads the point name and the mean / sigma cells.
+READ_SNM_BASE_MD = ("### read SNM\n\n"
+                    "| point | n | extract fail | mean eye SNM (V) | sigma (V) | min (V) |\n"
+                    "|---|---:|---:|---:|---:|---:|\n"
+                    "| tt_mm_1p800V_25C | 3 | 0 | 0.4000 | 0.0100 | 0.3800 |\n\n## Limits\n")
+
+
+def controls_record(levels, kstars=(10, 12, 14), mc=None, read_snm=False, base=None, neg=None):
+    """Run the controls writer; returns (record text, files).
+
+    `base` and `neg` are the baseline and write negative control sample sets, {(process, VDD, T): [k* per
+    sample]}; by default one point, fs_mm / 1.62 V / -40 C, with the baseline carrying `kstars` under
+    Monte Carlo block `mc` (n defaults to the sample count) and the control three samples. The
+    determinism reference and control carry three samples at that one point only, and `read_snm` adds
+    `--neg-read` over three artifact dirs whose snm_for answers vary per sample (so the read table has
+    a non-zero sigma) against a base record with one read SNM MC row. The `klt yield` step is stubbed
+    into its error branch and the provenance lookups into rc 0 (same shape as
+    RecordProseTracksLadder.regenerate_controls_record), so the suite stays hermetic: no real klt on
+    PATH, no real git needed.
+    """
+    one = ("fs_mm", 1.62, -40)
+    base = base if base is not None else {one: list(kstars)}
+    neg = neg if neg is not None else {one: [5] * 3}
+    fake = subprocess.CompletedProcess([], 1, stdout="", stderr="klt yield: stub failure")
+
+    def run_stub(cmd, *args, **kwargs):
+        if cmd[:2] == ["klt", "yield"]:
+            return fake
+        return subprocess.CompletedProcess([], 0, stdout="stub", stderr="")
+
+    def snm_for(path, pair):
+        i = int(pathlib.Path(path).parent.name.rsplit("_mc", 1)[1])  # the sample index of the artifact dir
+        return ((0.1, 0.2), (0.3 + 0.05 * i, 0.4 + 0.05 * i))
+
+    def report(pts, mc=None):
+        return mc_report([mc_sample(levels, p, v, t, k, i) for (p, v, t), ks in pts.items() for i, k in enumerate(ks)], mc=mc)
+
+    with mock.patch.object(subprocess, "run", side_effect=run_stub), \
+            mock.patch.object(sys.modules["snm_from_artifacts"], "snm_for", snm_for, create=True), \
+            tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        det_ref = mc_report([corner(flips_at(levels, 10), "fs/1.620V/-40C")])
+        det = report({one: [10] * 3})
+        files = {}
+        for nm, rep in (("base", report(base, mc)), ("detref", det_ref), ("det", det), ("neg", report(neg)),
+                        ("negread", mc_report([]))):
+            files[nm] = tmp / f"{nm}.json"
+            files[nm].write_text(json.dumps(rep))
+        files["basemd"] = tmp / "base.md"
+        files["basemd"].write_text(READ_SNM_BASE_MD if read_snm else "## stub\n")
+        argv = ["make_controls_record.py", "--id", "fixture", "--out", str(tmp / "record.md"),
+                "--evidence", str(tmp / "ev"), "--base-record", str(files["basemd"]),
+                "--base-reports", str(files["base"]), "--det-ref", str(files["detref"]),
+                "--det", str(files["det"]), "--neg", str(files["neg"])]
+        if read_snm:
+            for i in range(3):  # one artifacts dir per batch job, one point dir per sample
+                d = tmp / "art-read" / f"klt-sim-{i:012x}" / f"tt_mm_1p800V_25C_mc{i}"
+                d.mkdir(parents=True)
+                (d / "waveform.raw.json").write_text("{}")
+            argv += ["--neg-read", str(tmp / "art-read"), str(files["negread"])]
+        with mock.patch.object(sys, "argv", argv):
+            make_controls_record.main()
+        return (tmp / "record.md").read_text(), files
 
 
 class DeclaredOnce(unittest.TestCase):
@@ -457,39 +524,12 @@ class RecordProseTracksLadder(unittest.TestCase):
         # one place this generator names the no-flip ladder step. Issue #103's provenance lookups at
         # the top of main() go through the same stub as successes, so the suite stays hermetic (no
         # real klt on PATH, no real git needed) and still runs from a git-archive scratch checkout.
-        fake = subprocess.CompletedProcess([], 1, stdout="", stderr="klt yield: stub failure")
-
-        def run_stub(cmd, *args, **kwargs):
-            if cmd[:2] == ["klt", "yield"]:
-                return fake
-            return subprocess.CompletedProcess([], 0, stdout="stub", stderr="")
-
-        with mock.patch.object(subprocess, "run", side_effect=run_stub):
-            with tempfile.TemporaryDirectory() as tmp:
-                tmp = pathlib.Path(tmp)
-                base = mc_report([mc_sample(self.STUB, "fs_mm", 1.62, -40, k, i)
-                                  for i, k in enumerate((10, 12, 14))])
-                det_ref = mc_report([corner(flips_at(self.STUB, 10), "fs/1.620V/-40C")])
-                det = mc_report([mc_sample(self.STUB, "fs_mm", 1.62, -40, 10, i) for i in range(3)])
-                neg = mc_report([mc_sample(self.STUB, "fs_mm", 1.62, -40, 5, i) for i in range(3)])
-                files = {}
-                for nm, rep in (("base", base), ("detref", det_ref), ("det", det), ("neg", neg)):
-                    files[nm] = tmp / f"{nm}.json"
-                    files[nm].write_text(json.dumps(rep))
-                files["basemd"] = tmp / "base.md"
-                files["basemd"].write_text("## stub\n")
-                out = tmp / "record.md"
-                argv = ["make_controls_record.py", "--id", "prose-pin", "--out", str(out),
-                        "--evidence", str(tmp / "ev"), "--base-record", str(files["basemd"]),
-                        "--base-reports", str(files["base"]), "--det-ref", str(files["detref"]),
-                        "--det", str(files["det"]), "--neg", str(files["neg"])]
-                with mock.patch.object(sys, "argv", argv):
-                    make_controls_record.main()
-                return out.read_text()
+        # LADDER is imported by value, so the stub landed on every module in setUp already.
+        return controls_record(self.STUB)[0]
 
     def test_controls_record_prose_reports_the_stubbed_step(self):
         text = self.regenerate_controls_record()
-        self.assertIn(f"a no-flip sample would enter as -VDD/{self.STUB - 1}", text)
+        self.assertIn(f"a no-flip sample enters as -VDD/{self.STUB - 1}", text)
         for old in ("/32", "33-level", "51 mV", "62 mV", "56 mV"):
             with self.subTest(literal=old):
                 self.assertNotIn(old, text)
@@ -504,6 +544,140 @@ class RecordProseTracksLadder(unittest.TestCase):
             for lit in literals:
                 with self.subTest(module=name, literal=lit):
                     self.assertNotIn(lit, src)
+
+
+class ControlsRecordDerivedFromInputs(unittest.TestCase):
+    """Issue #268 (after #242, #260 and #265): the controls generator baked the 2026-10-18 run into every
+    record as static prose -- "all 8 points" under a one-row table, "n=60 ... seed 20261018" beside an
+    interpolated sample count of 3, the October record and report names regardless of --base-record /
+    --base-reports, "there are none" beside a no-flip sample, the closed klayout-tools#2900 as the
+    diagnosis of any `klt yield` failure, a read/hold provenance line with no read/hold control, and a
+    "same 8 / 6 points" Limits line. Each is now derived from the inputs or gone; the data-independent
+    prose stays. Asserted in both directions on a one-point, three-sample fixture, plus the no-flip
+    and read/hold paths."""
+
+    OCTOBER = ("n=60", "seed 20261018", "2026-10-18-write-mc-complete.md", "20261018-040941-91ba071.md",
+               "corners/20261018-write-mc", "klayout-tools#2900", "same 6 points", "the same 8 points",
+               "there are none", "baseline's 60", "sigma of 60", "16 % and 9 %")
+    KEPT = ("## Grading bar (by reference, not redesigned)", "mismatch sigma only through the pinned model's slope",
+            "Under the larger sigma the lower-bound mean can rise rather than fall",
+            "The pass/fail thresholds are this record's own", "No layout parasitics (no PEX)",
+            "2AMLogic/klayout-tools#3942", "Known related: klayout-tools#2909",
+            "`klt yield: stub failure` (klt `stub`)", "none is hand-computed in its place")
+
+    def test_no_flip_baseline_sample_is_counted_not_denied(self):
+        """The defect: the sample-set document encodes k* = -1 as -VDD/(LADDER - 1), yet the sentence
+        beside it said "there are none" whatever the baseline held."""
+        text, _ = controls_record(rc.LADDER, kstars=(10, -1, 12))
+        self.assertIn(f"a no-flip sample enters as -VDD/{rc.LADDER - 1}: 1 of 3 baseline samples", text)
+        self.assertNotIn("there are none", text)
+
+    def test_zero_no_flip_states_the_count_too(self):
+        text, _ = controls_record(rc.LADDER)
+        self.assertIn(f"a no-flip sample enters as -VDD/{rc.LADDER - 1}: 0 of 3 baseline samples", text)
+
+    def test_counts_seed_and_paths_come_from_the_inputs(self):
+        text, files = controls_record(rc.LADDER, mc={"n": 3, "seed": 9999})
+        self.assertIn("Result: all 1 points reproduce the deterministic k*.", text)
+        self.assertIn(f"- baseline: n=3 per point write-trip Monte Carlo (seed 9999) from `{files['base']}`, ", text)
+        self.assertIn(f"and the read/hold MC tables of `{files['basemd']}`; neither was re-run.", text)
+        self.assertIn(f"The baseline record `{files['basemd']}` is not edited", text)
+        self.assertIn(f"seed {make_tb.NEG_SEED} (baseline seed 9999)", text)
+        self.assertIn("## klt yield (baseline write trip)", text)
+        self.assertIn("the 1 points x 3 lower-bound trip voltages of the baseline, seed 9999, limit min 0 V", text)
+        lim = text.split("## Limits of this record\n", 1)[1]
+        self.assertIn("(baseline: n = 3 valid samples per point). The write-trip detection test compares the "
+                      "control's sigma (n = 3 valid samples) against the baseline's (n = 3), relative sampling "
+                      "error about 1/sqrt(2(n-1)) = 50 % and 50 %.", lim)
+        self.assertIn("- Write controls cover the same 1 points as the baseline (fs_mm at 1.62 V and -40 C).", lim)
+
+    def test_short_run_states_the_range_and_the_smallest_n(self):
+        """Two points, uneven on both sides: the per-point counts are a range, the sampling error is the
+        one at the smallest n of each, and the covered axes list both points."""
+        a, b = ("fs_mm", 1.62, -40), ("sf_mm", 1.98, 125)
+        text, _ = controls_record(rc.LADDER, base={a: [10, 12, 14, 16], b: [8, 9, 10]}, neg={a: [5] * 5, b: [4] * 3})
+        lim = text.split("## Limits of this record\n", 1)[1]
+        self.assertIn("(baseline: n = 3 to 4 valid samples per point). The write-trip detection test compares the "
+                      "control's sigma (n = 3 to 5 valid samples) against the baseline's (n = 3 to 4), relative sampling "
+                      "error about 1/sqrt(2(n-1)) = 50 % and 50 % at the smallest n of each.", lim)
+        self.assertIn("- Write controls cover the same 2 points as the baseline (fs_mm / sf_mm at 1.62 / 1.98 V and "
+                      "-40 / 125 C).", lim)
+        self.assertIn("a no-flip sample enters as -VDD/32: 0 of 7 baseline samples", text)
+        self.assertIn("| sf_mm | 1.98 | 125 | 0 | [] | None | NO |", text)  # no determinism samples at b
+        self.assertIn("Result: AT LEAST ONE POINT DOES NOT REPRODUCE the deterministic k* (see NO rows).", text)
+
+    def test_untested_point_drops_the_comparison_clause(self):
+        """A control with fewer than three valid samples at the only point compares nothing: no sampling
+        error is stated for a comparison that did not happen."""
+        one = ("fs_mm", 1.62, -40)
+        text, _ = controls_record(rc.LADDER, neg={one: [5, 5]})
+        lim = text.split("## Limits of this record\n", 1)[1]
+        self.assertIn("(baseline: n = 3 valid samples per point).\n", lim)
+        self.assertNotIn("detection test compares", lim)
+        self.assertIn("| fs_mm | 1.62 | -40 | 2 | - | - | - | - | - | - | - | NO (too few valid samples) |", text)
+
+    def test_count_span_and_axes_helpers(self):
+        m = make_controls_record
+        self.assertEqual((m.n_span([3, 3, 3]), m.n_span([3, 5]), m.n_span([])), ("3", "3 to 5", "0"))
+        self.assertEqual(m.axes([("sf_mm", 1.98, 125), ("fs_mm", 1.62, -40), ("fs_mm", 1.62, -40)]),
+                         "(fs_mm / sf_mm at 1.62 / 1.98 V and -40 / 125 C)")
+        self.assertEqual(m.snm_point("tt_mm_1p620V_125C"), ("tt_mm", 1.62, 125))
+
+    def test_no_run_specific_claim_survives(self):
+        """With and without a read/hold control, nothing names the October run."""
+        for read_snm in (False, True):
+            text, _ = controls_record(rc.LADDER, mc={"n": 3, "seed": 9999}, read_snm=read_snm)
+            with self.subTest(read_snm=read_snm):
+                for old in self.OCTOBER:
+                    with self.subTest(literal=old):
+                        self.assertNotIn(old, text)
+                for kept in self.KEPT:
+                    with self.subTest(kept=kept):
+                        self.assertIn(kept, text)
+
+    def test_read_hold_control_is_listed_only_when_run(self):
+        """The provenance and Limits lines for read/hold were emitted unconditionally, naming six points."""
+        text, _ = controls_record(rc.LADDER)
+        for old in ("negative control: requests", "read/hold controls cover", "read/hold MC points ("):
+            with self.subTest(literal=old):
+                self.assertNotIn(old, text)
+        text, _ = controls_record(rc.LADDER, read_snm=True)
+        self.assertIn("- read negative control: requests `mc_read_snm_neg`, n=20 per point, seed 20261019, "
+                      "mismatch sigma x6, at 1 of the baseline's read/hold MC points", text)
+        self.assertIn("the read/hold controls cover 1 of the baseline's read/hold MC points "
+                      "(tt_mm at 1.80 V and 25 C)", text)
+        self.assertIn("| tt_mm_1p800V_25C | 3 | 0 | 0.4000 / 0.0100 | 0.3500 / 0.0500 | 40.0 | 7.0 | 0.3000 | yes |", text)
+
+    def test_several_base_reports_are_listed_with_the_merge_rule(self):
+        """Two --base-reports: both paths, and the merge rule that used to be hardcoded October prose."""
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            sample = [mc_sample(rc.LADDER, "fs_mm", 1.62, -40, 10, i) for i in range(3)]
+            (tmp / "r0.json").write_text(json.dumps(mc_report(sample, {"n": 3, "seed": 7})))
+            (tmp / "r1.json").write_text(json.dumps(mc_report(sample, {"n": 3, "seed": 7})))
+            out = tmp / "record.md"
+            argv = ["make_controls_record.py", "--id", "m", "--out", str(out), "--evidence", str(tmp / "ev"),
+                    "--base-record", str(tmp / "base.md"), "--base-reports", str(tmp / "r0.json"), str(tmp / "r1.json"),
+                    "--det-ref", str(tmp / "detref.json"), "--det", str(tmp / "det.json"), "--neg", str(tmp / "neg.json")]
+            for nm in ("detref", "det", "neg"):
+                (tmp / f"{nm}.json").write_text(json.dumps(mc_report([])))
+            (tmp / "base.md").write_text("## stub\n")
+            fake = subprocess.CompletedProcess([], 0, stdout="stub", stderr="")
+            with mock.patch.object(subprocess, "run", return_value=fake), mock.patch.object(sys, "argv", argv):
+                make_controls_record.main()
+            text = out.read_text()
+        self.assertIn(f"from `{tmp / 'r0.json'}`, `{tmp / 'r1.json'}`, merged by `corner_id` with the first valid "
+                      "ladder kept (rule of `make_write_mc_record.py`), and", text)
+
+    def test_importing_the_generator_loads_neither_make_record_nor_the_extractor(self):
+        """`mr.mc_stats` reached through make_record, which loads the pinned gf180-sram extractor at import
+        time (not present in a PDK-free checkout); mc_stats lives in record_common, imported lazily."""
+        code = ("import sys; sys.path.insert(0, 'sim/bitcell/lib'); import make_controls_record as m, record_common as rc; "
+                "assert m.mc_stats is rc.mc_stats, 'mc_stats must come from record_common'; "
+                "assert 'make_record' not in sys.modules, 'make_record still imported'; "
+                "assert 'snm_from_artifacts' not in sys.modules, 'the pinned extractor is loaded at import time'")
+        r = subprocess.run([sys.executable, "-I", "-c", code], cwd=REPO, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 class ProvenanceLookupsRefuse(unittest.TestCase):
