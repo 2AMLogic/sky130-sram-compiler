@@ -8,6 +8,7 @@ the fix: the length is declared once (issue #76), and a length that is not LADDE
 """
 import gzip
 import json
+import math
 import os
 import pathlib
 import re
@@ -62,30 +63,45 @@ def flips_at(n, kstar, vdd=1.8):
 
 
 def mc_sample(n, proc, vdd, temp, kstar, i):
-    """One Monte Carlo sample of a (process, VDD, T) point: a corner with a unique corner_id."""
-    c = corner(flips_at(n, kstar, vdd), f"{proc}/{vdd:.3f}V/{temp}C#{i}", vdd)
+    """One Monte Carlo sample of a (process, VDD, T) point: a corner with a unique corner_id.
+    kstar None is a unit that produced no ladder (every measurement missing): counted, never dropped."""
+    q = flips_at(n, kstar, vdd) if kstar is not None else [None] * n
+    c = corner(q, f"{proc}/{vdd:.3f}V/{temp}C#{i}", vdd)
     c["process"] = proc
     c["temperature_c"] = temp
     return c
 
 
-def mc_report(corners):
-    """A minimal write-trip report carrying the fields the record generators read."""
-    return {"corners": corners, "environment": {"monte_carlo": {"n": len(corners)}}}
+def mc_report(corners, mc=None):
+    """A minimal write-trip report carrying the fields the record generators read; `mc` replaces the
+    Monte Carlo block (by default n is the number of corners)."""
+    return {"corners": corners, "environment": {"monte_carlo": mc if mc is not None else {"n": len(corners)}}}
+
+
+def write_mc_record(reports, mc=None, later_mc=None):
+    """Run the write-MC writer over one report per element of `reports` (each a list of samples), the
+    first being the base. `mc` is the base report's Monte Carlo block (n defaults to its sample count;
+    a short run asks for more) and `later_mc` every later report's (defaults to `mc`). Returns
+    (record text, base report path)."""
+    mc = mc if mc is not None else {"n": len(reports[0])}
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        paths = []
+        for j, corners in enumerate(reports):
+            p = tmp / f"mc_write_trip.report{'' if j == 0 else j}.json"
+            p.write_text(json.dumps(mc_report(corners, later_mc if j and later_mc is not None else mc)))
+            paths.append(p)
+        out = tmp / "record.md"
+        argv = ["make_write_mc_record.py", "--id", "fixture", "--out", str(out),
+                "--evidence", str(tmp / "ev"), "--report", *map(str, paths)]
+        with mock.patch.object(sys, "argv", argv):
+            make_write_mc_record.main()
+        return out.read_text(), paths[0]
 
 
 def regenerate_write_mc_record(levels, kstars=(10, 12, 14)):
-    corners = [mc_sample(levels, "fs_mm", 1.62, -40, k, i) for i, k in enumerate(kstars)]
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = pathlib.Path(tmp)
-        rep = tmp / "mc_write_trip.report.json"
-        rep.write_text(json.dumps(mc_report(corners)))
-        out = tmp / "record.md"
-        argv = ["make_write_mc_record.py", "--id", "fixture", "--out", str(out),
-                "--evidence", str(tmp / "ev"), "--report", str(rep)]
-        with mock.patch.object(sys, "argv", argv):
-            make_write_mc_record.main()
-        return out.read_text()
+    text, _ = write_mc_record([[mc_sample(levels, "fs_mm", 1.62, -40, k, i) for i, k in enumerate(kstars)]])
+    return text
 
 
 class DeclaredOnce(unittest.TestCase):
@@ -180,6 +196,97 @@ class WriteMCConclusion(unittest.TestCase):
         self.assertIn("1 of 3 valid samples failed to flip.", conclusion)
         self.assertNotIn("No sample failed to flip", conclusion)
         self.assertNotIn("No mismatch-driven write failure", conclusion)
+
+
+class WriteMCLimitsDerivedFromInputs(unittest.TestCase):
+    """Issue #265 (after #242 and #260): the Limits and comparison blocks baked claims of the 2026-10-18
+    run into every record as static prose -- an unconditional zero-no-flip bound beside a Conclusion
+    that reports a no-flip, the fleet incident, the October sample counts, base-report path and seed,
+    and a "no controls were run" that later records contradict. Every limit is now derived from the
+    inputs or gone; both directions are asserted on the complete, the short and the merged path."""
+
+    OCTOBER = ("BATCH_MAX_CONCURRENT_INSTANCES=8", "far below the requested 60", "16 % at n = 20",
+               "8.5 to 12.3", "3.3x fewer units", "No determinism control", "partial first look",
+               "2026-10-18-write-mc.md", "20261018-write-mc", "seed 20261018",
+               "fs and sf `_mm` sections", "tt/ff/ss and 1.80 V were not run")
+    KEPT = ("Fixed 2 ns write pulse", "No layout parasitics (no PEX)", "options.stage_model_inputs",
+            "no pooled estimate across points")
+
+    @staticmethod
+    def samples(kstars, start=0):
+        return [mc_sample(rc.LADDER, "fs_mm", 1.62, -40, k, i) for i, k in enumerate(kstars, start)]
+
+    @staticmethod
+    def limits(text):
+        return text.split("## Limits of this record\n", 1)[1]
+
+    def test_zero_no_flip_states_the_rule_of_three_at_the_run_own_n(self):
+        text, _ = write_mc_record([self.samples((10, 12, 14))], mc={"n": 3, "seed": 7})
+        lim = self.limits(text)
+        self.assertIn("0 of 3 valid samples failed to flip.", text)
+        self.assertIn("n = 3 valid samples at every point", lim)
+        self.assertIn(f"1/sqrt(2(n-1)) = {100 / math.sqrt(4):.0f} %", lim)
+        self.assertIn("zero no-flip count bounds the empirical failure rate only from above", lim)
+        self.assertIn(f"(rule of three: at 95 % confidence p < {3 / 3:.2f} per point at n = 3)", lim)
+
+    def test_observed_no_flip_drops_the_rule_of_three(self):
+        """The defect: a 'zero no-flip count ... (rule of three ...)' limit emitted beside an observed
+        no-flip, on the complete path (Conclusion) and on the short path (table; it has no Conclusion)."""
+        for name, kstars, n, listed in (("complete", (10, -1, 12), 3, "1 of 3 valid samples failed to flip."),
+                                        ("short", (10, -1, 12, None), 8, "| fs_mm | 1.62 | -40 | 4 | 3 | 1 | 0 |")):
+            with self.subTest(record=name):
+                text, _ = write_mc_record([self.samples(kstars)], mc={"n": n})
+                self.assertIn(listed, text)
+                for old in ("zero no-flip count", "rule of three"):
+                    self.assertNotIn(old, self.limits(text))
+
+    def test_short_run_reports_its_own_counts(self):
+        text, _ = write_mc_record([self.samples((10, 12, 14, None))], mc={"n": 8, "seed": 7})
+        lim = self.limits(text)
+        self.assertIn("| fs_mm | 1.62 | -40 | 4 | 3 | 0 | 0 |", text)  # the lost unit is listed: 4 requested, 3 valid
+        self.assertIn("8 samples were requested per point; fewer valid ladders landed at 1 of 1 points", lim)
+        self.assertIn("the n valid column, not the request, is the sample size per point", lim)
+        self.assertIn(f"1/sqrt(2(n-1)) = {100 / math.sqrt(4):.0f} % at the smallest n valid, 3", lim)
+        self.assertIn(f"(rule of three: at 95 % confidence p < 3/n valid per point; {3 / 3:.2f} at the smallest n valid, 3)", lim)
+
+    def test_covered_points_come_from_the_report(self):
+        text, _ = write_mc_record([self.samples((10, 12, 14))], mc={"n": 3})
+        self.assertIn("3 units over 1 points (fs_mm at 1.62 V and -40 C); no pooled estimate across points", text)
+        two = self.samples((10, 12, 14)) + [mc_sample(rc.LADDER, "sf_mm", 1.98, 125, 8, i) for i in range(3)]
+        text, _ = write_mc_record([two], mc={"n": 3})
+        self.assertIn("6 units over 2 points (fs_mm / sf_mm at 1.62 / 1.98 V and -40 / 125 C); "
+                      "no pooled estimate across points", text)
+
+    def test_no_run_specific_claim_survives_on_any_path(self):
+        complete, _ = write_mc_record([self.samples((10, 12, 14))], mc={"n": 3, "seed": 7})
+        short, _ = write_mc_record([self.samples((10, 12, 14, None))], mc={"n": 8, "seed": 7})
+        merged, base = write_mc_record([self.samples((10, 12)), self.samples((14, 15), 2)], mc={"n": 4, "seed": 7})
+        for name, text in (("complete", complete), ("short", short), ("merged", merged)):
+            for old in self.OCTOBER:
+                with self.subTest(record=name, literal=old):
+                    self.assertNotIn(old, text)
+            for limit in self.KEPT:
+                with self.subTest(record=name, limit=limit):
+                    self.assertIn(limit, self.limits(text))
+            self.assertIn("This record covers write-trip Monte Carlo only", self.limits(text))
+        self.assertIn("## Compared with base report", merged)
+        # The base report is the one --report named, not an October path.
+        self.assertIn(f"`{base}` (base)", merged)
+        self.assertIn(f"Base report: `{base}`", merged)
+        self.assertIn("seed 7 are unchanged, so a re-run index is the same mismatch draw", merged)
+
+    def test_merge_over_another_seed_does_not_claim_the_same_draw(self):
+        merged, _ = write_mc_record([self.samples((10, 12)), self.samples((14, 15), 2)],
+                                    mc={"n": 4, "seed": 7}, later_mc={"n": 4, "seed": 9})
+        self.assertIn("The base report used seed 7 and the later report seed 9, "
+                      "so a re-run index is not the same mismatch draw", merged)
+        self.assertNotIn("are unchanged", merged)
+
+    def test_base_report_path_is_repo_relative_only_inside_the_repo(self):
+        d = make_write_mc_record.display_path
+        self.assertEqual(d(make_write_mc_record.repo / "sim/bitcell/corners/x/mc_write_trip.report.json.gz"),
+                         "sim/bitcell/corners/x/mc_write_trip.report.json.gz")
+        self.assertEqual(d("/nonexistent/mc_write_trip.report.json.gz"), "/nonexistent/mc_write_trip.report.json.gz")
 
 
 class DeterminismReference(unittest.TestCase):
