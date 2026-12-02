@@ -290,7 +290,7 @@
         "role": "testbench",
         "path": "sim/column/lib/make_column_record.py",
         "passed": true,
-        "content_hash": "sha256:37658a3b45bfbe89c2d75bb503a0a06cb800230454e5e851bbff02ef27559c84"
+        "content_hash": "sha256:1ba6c3aae72956f5dd89dc363dec144df4864552295139b89c856d7fe1aa149e"
       },
       {
         "check": "present",
