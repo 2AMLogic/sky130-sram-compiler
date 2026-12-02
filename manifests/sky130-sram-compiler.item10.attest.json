@@ -3,21 +3,21 @@
   "kind": "generic",
   "status": "pass",
   "t1_item": 10,
-  "summary": "T1 item 10 (Repo hygiene): 26/26 attestation checks passed (klt signoff --attest)",
+  "summary": "T1 item 10 (Repo hygiene): 27/27 attestation checks passed (klt signoff --attest)",
   "source": "manifests/hygiene-inventory.json",
   "attestation": {
     "producer": "klt signoff --attest",
     "inventory_schema_version": 1,
     "hash_algorithm": "sha256-raw-bytes",
-    "check_count": 26,
-    "passed_count": 26,
+    "check_count": 27,
+    "passed_count": 27,
     "checks": [
       {
         "check": "present",
         "role": "hygiene",
         "path": ".github/workflows/hygiene.yml",
         "passed": true,
-        "content_hash": "sha256:1c160e0a8652c409df8823f180de6e9f38600465991406480a1498af52bea42d"
+        "content_hash": "sha256:806e1e46701aa0ab4008317eed2c42d1fac97138b7b2fbbf53c1ccc502667848"
       },
       {
         "check": "present",
@@ -324,6 +324,19 @@
         "cwd": ".",
         "exit_status": 0,
         "passed": true
+      },
+      {
+        "check": "command",
+        "role": "audit",
+        "name": "pex-exit-gate",
+        "argv": [
+          "python3",
+          "-I",
+          "design/macro/lvs/test_run_pex.py"
+        ],
+        "cwd": ".",
+        "exit_status": 0,
+        "passed": true
       }
     ]
   },
@@ -337,7 +350,7 @@
         "path": "manifests/hygiene-inventory.json",
         "scope": "repo"
       },
-      "content_hash": "sha256:619203ebb45841f21b753c3f6d406289aa738a1ff2a91df3bad4f9582d981e98"
+      "content_hash": "sha256:9d2e1d1bd1c4b9fae5587c929f8c10e9caf57b3110e901abd4320508aa7552ff"
     }
   }
 }
