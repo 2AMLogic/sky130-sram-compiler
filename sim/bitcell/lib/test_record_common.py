@@ -104,6 +104,46 @@ def regenerate_write_mc_record(levels, kstars=(10, 12, 14)):
     return text
 
 
+def controls_record(base_reports, base_mc=None, later_mc=None, yield_envelope=None):
+    """Run the controls writer over fixture reports: `base_reports` is one list of samples per baseline
+    report (the first is the base), each carrying `base_mc` as its Monte Carlo block (n defaults to the
+    first report's sample count; `later_mc` replaces it for every later report). The deterministic
+    reference has one corner per baseline point; the determinism and negative controls have 3 samples of
+    the first point (k* 10 and 5). `klt yield` is stubbed into its error branch, or answers
+    `yield_envelope` when given. Returns the record text."""
+    base_reports = [list(r) for r in base_reports]
+    mc = base_mc if base_mc is not None else {"n": len(base_reports[0])}
+    points = sorted({(c["process"], c["supply_v"]["vvdd"], c["temperature_c"]) for r in base_reports for c in r})
+    first = points[0]
+    fake = (subprocess.CompletedProcess([], 1, stdout="", stderr="klt yield: stub failure") if yield_envelope is None
+            else subprocess.CompletedProcess([], 0, stdout=json.dumps(yield_envelope), stderr=""))
+
+    def run_stub(cmd, *args, **kwargs):
+        return fake if cmd[:2] == ["klt", "yield"] else subprocess.CompletedProcess([], 0, stdout="stub", stderr="")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        bases = []
+        for j, corners in enumerate(base_reports):
+            p = tmp / f"base{j}.json"
+            p.write_text(json.dumps(mc_report(corners, later_mc if j and later_mc is not None else mc)))
+            bases.append(p)
+        reps = {"detref": mc_report([corner(flips_at(rc.LADDER, 10), f"{p.replace('_mm', '')}/{v:.3f}V/{t}C")
+                                     for p, v, t in points]),
+                "det": mc_report([mc_sample(rc.LADDER, *first, 10, i) for i in range(3)]),
+                "neg": mc_report([mc_sample(rc.LADDER, *first, 5, i) for i in range(3)])}
+        for nm, rep in reps.items():
+            (tmp / f"{nm}.json").write_text(json.dumps(rep))
+        (tmp / "base.md").write_text("## stub\n")
+        out = tmp / "record.md"
+        argv = ["make_controls_record.py", "--id", "fixture", "--out", str(out), "--evidence", str(tmp / "ev"),
+                "--base-record", str(tmp / "base.md"), "--base-reports", *map(str, bases),
+                "--det-ref", str(tmp / "detref.json"), "--det", str(tmp / "det.json"), "--neg", str(tmp / "neg.json")]
+        with mock.patch.object(subprocess, "run", side_effect=run_stub), mock.patch.object(sys, "argv", argv):
+            make_controls_record.main()
+        return out.read_text()
+
+
 class DeclaredOnce(unittest.TestCase):
     """Issue #76: one declaration, so the emitter and the validator cannot drift apart."""
 
@@ -240,7 +280,7 @@ class WriteMCLimitsDerivedFromInputs(unittest.TestCase):
 
     def test_observed_no_flip_drops_the_rule_of_three(self):
         """The defect: a 'zero no-flip count ... (rule of three ...)' limit emitted beside an observed
-        no-flip, on the complete path (Conclusion) and on the short path (table; it has no Conclusion).
+        no-flip, on the complete path (Conclusion) and on the short path (table and Conclusion).
         Uses n_min = 4 > 3 so only total_noflip > 0 suppresses the clause."""
         for name, kstars, n, listed in (("complete", (10, -1, 12, 14), 4, "1 of 4 valid samples failed to flip."),
                                         ("short", (10, -1, 12, 14, None), 8, "| fs_mm | 1.62 | -40 | 5 | 4 | 1 | 0 |")):
@@ -311,6 +351,127 @@ class WriteMCLimitsDerivedFromInputs(unittest.TestCase):
         self.assertEqual(d(make_write_mc_record.repo / "sim/bitcell/corners/x/mc_write_trip.report.json.gz"),
                          "sim/bitcell/corners/x/mc_write_trip.report.json.gz")
         self.assertEqual(d("/nonexistent/mc_write_trip.report.json.gz"), "/nonexistent/mc_write_trip.report.json.gz")
+
+
+class WriteMCConclusionOnAShortRun(unittest.TestCase):
+    """Issue #267: the short path (units lost to run errors) emitted no `## Conclusion` at all, so an
+    observed no-flip showed only in the table's `no-flip` column. The Conclusion is now emitted on every
+    path; on a short one it states the observed count and says the run is partial."""
+
+    PARTIAL = ("The run is partial: 8 samples were requested per point and fewer valid ladders landed at "
+               "1 of 1 points, so this count is not a complete result.")
+
+    def conclusion(self, kstars, n):
+        text, _ = write_mc_record([WriteMCLimitsDerivedFromInputs.samples(kstars)], mc={"n": n, "seed": 7})
+        self.assertIn("## Conclusion\n", text)
+        return text.split("## Conclusion\n", 1)[1].split("\n## ", 1)[0]
+
+    def test_short_run_with_a_no_flip_sample_states_the_count_and_the_partial_run(self):
+        c = self.conclusion((10, -1, 12, 14, None), 8)
+        self.assertIn("1 of 4 valid samples failed to flip.", c)
+        self.assertIn(self.PARTIAL, c)
+        self.assertIn("required for a graded yield claim", c)
+        self.assertNotIn("at every point", c)
+
+    def test_short_run_with_zero_no_flip_is_still_partial(self):
+        c = self.conclusion((10, 12, 14, None), 8)
+        self.assertIn("0 of 3 valid samples failed to flip.", c)
+        self.assertIn(self.PARTIAL, c)
+        self.assertNotIn("at every point", c)
+
+    def test_complete_run_does_not_claim_a_partial_run(self):
+        for kstars in ((10, 12, 14), (10, -1, 12)):
+            with self.subTest(kstars=kstars):
+                c = self.conclusion(kstars, 3)
+                self.assertIn(f"{sum(k < 0 for k in kstars)} of 3 valid samples failed to flip.", c)
+                self.assertNotIn("partial", c)
+                self.assertIn("required for a graded yield claim", c)
+
+
+class ControlsRecordBaselineDerivedFromInputs(unittest.TestCase):
+    """Issue #267 (after #265): six places of the controls record stated the October baseline as `n=60` /
+    `seed 20261018` whatever `--base-reports` named. Both are now read from the inputs -- n is the valid
+    sample count per point of the merged baseline (the samples every sigma is computed over; the request's
+    `mc.n` only for a complete baseline), the seed the base reports' `monte_carlo.seed` -- and a report
+    that carries no seed omits the clause. The October paths and record ids are fixed identifiers of the
+    baseline inputs and stay."""
+
+    OCTOBER = ("n=60", "baseline's 60", "sigma of 60", "seed 20261018")
+    KEPT = ("`corners/20261018-write-mc/` merged with `corners/20261018-write-mc-complete/`",
+            "`2026-10-18-write-mc-complete.md` and `20261018-040941-91ba071.md` are not edited")
+    NEG_N, NEG_SEED = make_controls_record.NEG_N, make_controls_record.NEG_SEED
+    err = staticmethod(make_write_mc_record.sampling_error)
+
+    @staticmethod
+    def samples(kstars, proc="fs_mm", vdd=1.62, temp=-40):
+        return [mc_sample(rc.LADDER, proc, vdd, temp, k, i) for i, k in enumerate(kstars)]
+
+    def test_yield_notes_name_the_baseline_n_and_seed(self):
+        """Both `klt yield` branches: the note quoting its error and the note embedding its output."""
+        base = [self.samples(range(10, 17))]
+        error = controls_record(base, base_mc={"n": 7, "seed": 4242})
+        self.assertIn("lower-bound trip voltages of the n=7 baseline, seed 4242, limit min 0 V", error)
+        ok = controls_record(base, base_mc={"n": 7, "seed": 4242}, yield_envelope={"measurements": []})
+        self.assertIn("(n=7 per point, seed 4242, limit min 0 V)", ok)
+        self.assertIn("`ev/write_trip_baseline.yield.json`", ok)
+        for text in (error, ok):
+            for old in self.OCTOBER:
+                with self.subTest(literal=old):
+                    self.assertNotIn(old, text)
+
+    def test_provenance_heading_and_limits_name_the_baseline_n_and_seed(self):
+        for env in (None, {"measurements": []}):
+            text = controls_record([self.samples(range(10, 17))], base_mc={"n": 7, "seed": 4242}, yield_envelope=env)
+            self.assertIn(f"seed {self.NEG_SEED} (baseline seed 4242), mismatch sigma", text)
+            self.assertIn("baseline: n=7 per point write-trip MC (seed 4242) from `corners/20261018-write-mc/` merged with "
+                          "`corners/20261018-write-mc-complete/`", text)
+            self.assertIn("## klt yield (baseline n=7 write trip)", text)
+            self.assertIn(f"(not the baseline's 7); the detection test compares sigma of {self.NEG_N} against sigma of 7, "
+                          f"relative sampling error about {self.err(self.NEG_N):.0f} % and {self.err(7):.0f} %.", text)
+            for old in self.OCTOBER:
+                with self.subTest(literal=old):
+                    self.assertNotIn(old, text)
+            for kept in self.KEPT:
+                with self.subTest(kept=kept):
+                    self.assertIn(kept, text)
+
+    def test_baseline_without_a_seed_omits_the_clause(self):
+        """Edge case from the issue: the baseline report carries no seed. No clause names one, nothing
+        falls back to the October seed, and no `None` leaks into the record."""
+        base = [self.samples(range(10, 17))]
+        error = controls_record(base, base_mc={"n": 7})
+        self.assertIn("lower-bound trip voltages of the n=7 baseline, limit min 0 V", error)
+        ok = controls_record(base, base_mc={"n": 7}, yield_envelope={"measurements": []})
+        self.assertIn("(n=7 per point, limit min 0 V)", ok)
+        for text in (error, ok):
+            self.assertIn(f"seed {self.NEG_SEED}, mismatch sigma", text)
+            self.assertIn("n=7 per point write-trip MC from `corners/20261018-write-mc/`", text)
+            for old in self.OCTOBER + ("baseline seed", "None"):
+                with self.subTest(literal=old):
+                    self.assertNotIn(old, text)
+
+    def test_short_baseline_states_its_span_of_valid_samples_not_the_request(self):
+        """A baseline that came up short at one point: n is the span of valid samples per point with the
+        sampling error over that span, never the request's `mc.n` (a request stated as a result)."""
+        base = self.samples(range(10, 17)) + self.samples(range(10, 13), "sf_mm", 1.98, 125)
+        text = controls_record([base], base_mc={"n": 7, "seed": 4242})
+        self.assertIn("baseline: n=3 to 7 per point write-trip MC (seed 4242)", text)
+        self.assertIn("## klt yield (baseline n=3 to 7 write trip)", text)
+        self.assertIn(f"(not the baseline's 3 to 7); the detection test compares sigma of {self.NEG_N} against "
+                      f"sigma of 3 to 7, relative sampling error about {self.err(self.NEG_N):.0f} % and "
+                      f"{self.err(7):.0f} % to {self.err(3):.0f} %.", text)
+
+    def test_base_reports_with_different_seeds_name_both(self):
+        base = [self.samples((10, 12, 14)), self.samples((15, 16, 17))]
+        error = controls_record(base, base_mc={"n": 3, "seed": 4242}, later_mc={"n": 3, "seed": 4243})
+        for s in (f"seed {self.NEG_SEED} (baseline seeds 4242 / 4243), mismatch sigma",
+                  "n=3 per point write-trip MC (seeds 4242 / 4243) from",
+                  "lower-bound trip voltages of the n=3 baseline, seeds 4242 / 4243, limit min 0 V"):
+            with self.subTest(clause=s):
+                self.assertIn(s, error)
+        ok = controls_record(base, base_mc={"n": 3, "seed": 4242}, later_mc={"n": 3, "seed": 4243},
+                             yield_envelope={"measurements": []})
+        self.assertIn("(n=3 per point, seeds 4242 / 4243, limit min 0 V)", ok)
 
 
 class DeterminismReference(unittest.TestCase):
@@ -881,6 +1042,15 @@ class RefusesBeforeWritingEvidence(unittest.TestCase):
             argv += ["--job-log", f"det={tmp / 'det.log'}", f"neg={tmp / 'neg.log'}",
                      f"neg-read={tmp / 'missing.log'}"]
             self.assert_refused(make_controls_record.main, argv, ev, FileNotFoundError)
+
+    def test_controls_empty_baseline_writes_nothing(self):
+        """Every baseline report has zero corners: there is no baseline n to derive (issue #267) and the
+        record would state 'all 8 points reproduce the deterministic k*' over zero rows. Refused before
+        any evidence or record lands, like the write-MC writer's empty merged report."""
+        with tempfile.TemporaryDirectory() as td:
+            argv, ev = self.controls_argv(td, '{"corners": [], "environment": {}}')
+            self.assert_refused(make_controls_record.main, argv, ev, ValueError)
+            self.assertFalse((pathlib.Path(td) / "record.md").exists())
 
     def column_scratch(self, tmp):
         """make_column_record.py argv over a complete scratch: every bench in the writer's
