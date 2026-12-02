@@ -10,6 +10,9 @@ Usage: python3 -I sim/column/lib/snm_pex.py (--snm-dut | --measure-snm-dut)
                      the `klt pex --measure-command` contract sim/column/run_snm_pex.sh relies on.
   --outdir DIR       default $KLT_PEX_ARTIFACTS_DIR, which `klt pex` sets for its measure command.
 
+  --print-pins       print the ordered, comma-separated DUT pins for `klt pex`.
+  --validate-pex-report REPORT [time.v]   validate a plain or gzipped report and print its summary.
+
 The DUT is a `.subckt <top>` (default sram_snm_halfcell_col64) handed over as the last argument:
 the hierarchical LVS reference, or a flat device-only / parasitic-extracted netlist whose pins
 `klt pex` renames and reorders. Pins are bound by name against the actual header and the 63
@@ -23,6 +26,7 @@ one definition. This module is not in sim/testbench-inventory.json: keeping the 
 of make_column_tb.py spares evidence/item9.json a re-attestation on every iteration of it (#245).
 """
 import argparse
+import gzip
 import json
 import math
 import os
@@ -32,11 +36,13 @@ import shlex
 import subprocess
 import sys
 import time
+import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "sim/lib"))
 from make_column_tb import ROWS, SNM_SWEEP, SNM_TIMEOUT_S, SNM_TRIP, SNM_SAVE, base_req, probe_of  # noqa: E402
 from spice_cards import logical_cards  # noqa: E402
+from time_v import parse_time_v  # noqa: E402
 
 SNM_DUT_TOP = "sram_snm_halfcell_col64"
 SNM_DUT_PINS = ["BL0", "BLB0", "IN", "OUT", "PCHB", "VDD", "VSS"] + [f"WL{r}" for r in range(ROWS)]
@@ -281,6 +287,55 @@ def measure_snm_dut(dut_path, outdir, klt_cmd=None, top=SNM_DUT_TOP, pdk_root=No
     return {"corners": [{"corner_id": corner_id, "measurements": measurements}]}
 
 
+def validate_snm_pex_report(report_path, time_v_path=None):
+    """Return the runner's hold/read and resource summary, or raise ValueError on refusal."""
+    opener = gzip.open if pathlib.Path(report_path).suffix == ".gz" else open
+    try:
+        with opener(report_path, "rt", encoding="utf-8") as f:
+            report = json.load(f)
+    except (OSError, ValueError, EOFError, zlib.error, RecursionError) as exc:
+        raise ValueError(f"report {report_path} unreadable ({exc})") from exc
+    if not isinstance(report, dict):
+        raise ValueError("report must be a JSON object")
+    if report.get("status") != "pass":
+        raise ValueError(f"report status={report.get('status')!r}, expected 'pass'")
+    if not isinstance(report.get("delta"), list):
+        raise ValueError("report delta must be a list")
+    by_row = {}
+    for row in report["delta"]:
+        if not isinstance(row, dict) or not isinstance(row.get("spec_row"), str) or not row["spec_row"]:
+            raise ValueError("delta row missing a valid spec_row")
+        by_row[row["spec_row"]] = row
+
+    summary = []
+    for key in ("hold_eye_snm", "read_eye_snm"):
+        if key not in by_row:
+            raise ValueError(f"missing delta row {key}")
+        row = by_row[key]
+        for field in ("schematic_value", "extracted_value", "device_only_value", "delta_pct"):
+            value = row.get(field)
+            finite = type(value) in (int, float) and abs(value) <= sys.float_info.max
+            if not finite or (field != "delta_pct" and value <= 0):
+                raise ValueError(f"invalid {key}.{field}={value!r}")
+        delta_mv = (row["extracted_value"] - row["schematic_value"]) * 1e3
+        summary.append(f"run_snm_pex.sh: {key} sch={row['schematic_value']:.6f}V ext={row['extracted_value']:.6f}V "
+                       f"dev={row['device_only_value']:.6f}V delta={delta_mv:+.3f}mV ({row['delta_pct']:+.3f}%)")
+
+    provenance = report.get("provenance")
+    version = provenance.get("klt_version") if isinstance(provenance, dict) else None
+    if not isinstance(version, str) or not version.strip():
+        raise ValueError("report missing provenance.klt_version")
+    elapsed = rss = None
+    if time_v_path is not None:
+        try:
+            with open(time_v_path) as f:
+                elapsed, rss, _ = parse_time_v(f, raw_elapsed=True)
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"time log {time_v_path} unreadable ({exc})") from exc
+    summary.append(f"run_snm_pex.sh: wall={elapsed} peak_rss={rss}kB klt={version}")
+    return "\n".join(summary)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="snm_pex.py",
@@ -293,6 +348,8 @@ def main(argv=None):
     g.add_argument("--measure-snm-dut", action="store_true",
                    help="write the same files, run both probes through `klt sim --backend local` and "
                         "print the measurement document (JSON) on stdout")
+    g.add_argument("--print-pins", action="store_true", help="print the comma-separated DUT pins")
+    g.add_argument("--validate-pex-report", metavar="REPORT", help="validate a .json or .json.gz SNM PEX report")
     ap.add_argument("--klt", metavar="CMD", help="klt launcher (default: klt)")
     ap.add_argument("--outdir", metavar="DIR",
                     help="output directory (default: $KLT_PEX_ARTIFACTS_DIR)")
@@ -300,20 +357,34 @@ def main(argv=None):
                     help="DUT subckt name (default: %(default)s)")
     ap.add_argument("--pdk-root", metavar="DIR",
                     help="models.pdk_root of the probe requests (default: $PDK_ROOT)")
-    ap.add_argument("dut_spice", metavar="<dut.spice>", help="DUT netlist holding `.subckt <top>`")
+    ap.add_argument("path", nargs="?", metavar="PATH",
+                    help="<dut.spice> for a DUT mode, or optional <time.v> for --validate-pex-report")
     a = ap.parse_args(argv)
+    if a.print_pins:
+        if a.path is not None:
+            ap.error("--print-pins takes no path")
+        print(",".join(SNM_DUT_PINS))
+        return
+    if a.validate_pex_report is not None:
+        try:
+            print(validate_snm_pex_report(a.validate_pex_report, a.path))
+        except ValueError as exc:
+            sys.exit(f"run_snm_pex.sh: {exc}")
+        return
+    if a.path is None:
+        ap.error("a DUT netlist <dut.spice> is required")
     outdir = a.outdir or os.environ.get("KLT_PEX_ARTIFACTS_DIR")
     if not outdir:
         ap.error("--outdir is required when KLT_PEX_ARTIFACTS_DIR is unset")
     if a.measure_snm_dut:
-        doc = measure_snm_dut(a.dut_spice, outdir, klt_cmd=a.klt, top=a.top, pdk_root=a.pdk_root)
+        doc = measure_snm_dut(a.path, outdir, klt_cmd=a.klt, top=a.top, pdk_root=a.pdk_root)
         print(json.dumps(doc))
         return
     out = pathlib.Path(outdir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     for mode in ("hold", "read"):
         tb_name = f"col_{mode}_snm.sp"
-        (out / tb_name).write_text(snm_dut_tb(mode, a.dut_spice, a.top))
+        (out / tb_name).write_text(snm_dut_tb(mode, a.path, a.top))
         (out / f"col_{mode}_snm.probe.request.json").write_text(
             json.dumps(snm_dut_probe_req(tb_name), indent=2) + "\n")
     print(f"snm_pex: wrote 4 extracted-DUT SNM files under {out}")

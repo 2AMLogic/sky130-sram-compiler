@@ -233,6 +233,8 @@ class ValidatePex(unittest.TestCase):
         return json.loads((d / "meta.json").read_text())
 
     def test_parse_time_v(self):
+        from time_v import parse_time_v
+        self.assertIs(validate_pex.parse_time_v, parse_time_v)
         self.assertEqual(validate_pex.parse_time_v(TIME_V.splitlines()), (1.04, 125000, None))
         killed = TIME_V.splitlines() + ["\tCommand terminated by signal 9"]
         self.assertEqual(validate_pex.parse_time_v(killed), (1.04, 125000, 9))

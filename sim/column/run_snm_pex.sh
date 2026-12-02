@@ -53,7 +53,7 @@ gds="$scratch/sram_snm_halfcell_col64.gds"
 uv run --no-project --with klayout python -I design/compiler/gen_layout.py \
   --snm-halfcell -o "$gds" --report > "$scratch/layout.json"
 
-pins="BL0,BLB0,IN,OUT,PCHB,VDD,VSS,$(seq -s, -f 'WL%g' 0 63)"
+pins="$(python3 -I sim/column/lib/snm_pex.py --print-pins)"
 measure_cmd="python3 -I sim/column/lib/snm_pex.py --measure-snm-dut --klt '$KLT'"
 
 set +e
@@ -82,38 +82,20 @@ if [ "$rc" -ne 0 ]; then
   exit "$rc"
 fi
 
-# Validate that hold_eye_snm and read_eye_snm both have finite numeric schematic and extracted values.
-python3 -I - "$scratch/report.json" "$scratch/time.v" <<'PY'
-import json, math, sys
-
-rep = json.load(open(sys.argv[1]))
-if rep.get("status") != "pass":
-    sys.exit(f"run_snm_pex.sh: report status={rep.get('status')!r}, expected 'pass'")
-by_row = {d["spec_row"]: d for d in rep.get("delta", [])}
-for key in ("hold_eye_snm", "read_eye_snm"):
-    if key not in by_row:
-        sys.exit(f"run_snm_pex.sh: missing delta row {key}")
-    d = by_row[key]
-    for field in ("schematic_value", "extracted_value", "device_only_value"):
-        v = d.get(field)
-        if not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
-            sys.exit(f"run_snm_pex.sh: invalid {key}.{field}={v!r}")
-    delta_mv = (d["extracted_value"] - d["schematic_value"]) * 1e3
-    print(f"run_snm_pex.sh: {key} sch={d['schematic_value']:.6f}V ext={d['extracted_value']:.6f}V "
-          f"dev={d['device_only_value']:.6f}V delta={delta_mv:+.3f}mV ({d['delta_pct']:+.3f}%)")
-
-elapsed = rss = None
-for ln in open(sys.argv[2]):
-    if "Elapsed (wall clock) time" in ln:
-        elapsed = ln.split("):")[-1].strip()
-    elif "Maximum resident set size" in ln:
-        rss = int(ln.rsplit(":", 1)[1])
-print(f"run_snm_pex.sh: wall={elapsed} peak_rss={rss}kB klt={rep['provenance']['klt_version']}")
-PY
+python3 -I sim/column/lib/snm_pex.py --validate-pex-report "$scratch/report.json" "$scratch/time.v"
 
 if [ -n "$report" ]; then
   if [[ "$report" == *.gz ]]; then
-    gzip -n -c "$scratch/report.json" > "$report"
+    if [[ -e "$report" && ! -w "$report" ]]; then
+      echo "run_snm_pex.sh: cannot write report $report" >&2
+      exit 1
+    fi
+    # Stage beside the destination so rename is atomic and new reports respect the caller's umask.
+    stage="$(mktemp -d "$(dirname "$report")/.snm-pex.XXXXXX")"
+    trap 'rm -f -- "$stage/report.gz"; rmdir -- "$stage"' EXIT
+    gzip -n -c "$scratch/report.json" > "$stage/report.gz" || exit 1
+    if [[ -f "$report" ]]; then chmod --reference="$report" "$stage/report.gz"; fi
+    mv -T -- "$stage/report.gz" "$report"
   else
     cp "$scratch/report.json" "$report"
   fi
