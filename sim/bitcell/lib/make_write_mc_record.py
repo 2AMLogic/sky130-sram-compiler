@@ -212,12 +212,13 @@ def main():
     procs = " / ".join(sorted({k[0] for k in covered}))
     vdds = " / ".join(f"{v:.2f}" for v in sorted({k[1] for k in covered}))
     temps = " / ".join(str(t) for t in sorted({k[2] for k in covered}))
-    n_min = min((len(v) for v in pts.values()), default=0)
+    n_min = min((len(pts.get(k, [])) for k in covered), default=0)
     err = sampling_error(n_min)
     # Rule of three: zero no-flips in n samples bounds the failure rate from above only (p < 3/n at 95 % confidence).
-    # Stated only while the count is zero; otherwise the Conclusion and the no-flip column carry the observed rate.
+    # Stated only while the count is zero and 3/n < 1 (n > 3); below that 3/n >= 1 is not a useful probability bound,
+    # and when no-flips are observed the Conclusion and the no-flip column carry the observed rate.
     rule = ""
-    if total_noflip == 0 and n_min >= 1:
+    if total_noflip == 0 and n_min > 3:
         rule = (" A zero no-flip count bounds the empirical failure rate only from above (rule of three: at 95 % confidence "
                 + (f"p < {3 / n_min:.2f} per point at n = {n_min})." if not short
                    else f"p < 3/n valid per point; {3 / n_min:.2f} at the smallest n valid, {n_min})."))

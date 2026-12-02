@@ -221,19 +221,29 @@ class WriteMCLimitsDerivedFromInputs(unittest.TestCase):
         return text.split("## Limits of this record\n", 1)[1]
 
     def test_zero_no_flip_states_the_rule_of_three_at_the_run_own_n(self):
-        text, _ = write_mc_record([self.samples((10, 12, 14))], mc={"n": 3, "seed": 7})
+        text, _ = write_mc_record([self.samples((10, 12, 14, 16))], mc={"n": 4, "seed": 7})
         lim = self.limits(text)
-        self.assertIn("0 of 3 valid samples failed to flip.", text)
-        self.assertIn("n = 3 valid samples at every point", lim)
-        self.assertIn(f"1/sqrt(2(n-1)) = {100 / math.sqrt(4):.0f} %", lim)
+        self.assertIn("0 of 4 valid samples failed to flip.", text)
+        self.assertIn("n = 4 valid samples at every point", lim)
+        self.assertIn(f"1/sqrt(2(n-1)) = {100 / math.sqrt(6):.0f} %", lim)
         self.assertIn("zero no-flip count bounds the empirical failure rate only from above", lim)
-        self.assertIn(f"(rule of three: at 95 % confidence p < {3 / 3:.2f} per point at n = 3)", lim)
+        self.assertIn(f"(rule of three: at 95 % confidence p < {3 / 4:.2f} per point at n = 4)", lim)
+
+    def test_small_n_suppresses_vacuous_rule_of_three(self):
+        """At n <= 3, 3/n >= 1 (3.00, 1.50, 1.00) is not a useful probability bound; omit the clause."""
+        for n in (1, 2, 3):
+            with self.subTest(n=n):
+                text, _ = write_mc_record([self.samples((10, 12, 14)[:n])], mc={"n": n, "seed": 7})
+                lim = self.limits(text)
+                for old in ("zero no-flip count", "rule of three"):
+                    self.assertNotIn(old, lim)
 
     def test_observed_no_flip_drops_the_rule_of_three(self):
         """The defect: a 'zero no-flip count ... (rule of three ...)' limit emitted beside an observed
-        no-flip, on the complete path (Conclusion) and on the short path (table; it has no Conclusion)."""
-        for name, kstars, n, listed in (("complete", (10, -1, 12), 3, "1 of 3 valid samples failed to flip."),
-                                        ("short", (10, -1, 12, None), 8, "| fs_mm | 1.62 | -40 | 4 | 3 | 1 | 0 |")):
+        no-flip, on the complete path (Conclusion) and on the short path (table; it has no Conclusion).
+        Uses n_min = 4 > 3 so only total_noflip > 0 suppresses the clause."""
+        for name, kstars, n, listed in (("complete", (10, -1, 12, 14), 4, "1 of 4 valid samples failed to flip."),
+                                        ("short", (10, -1, 12, 14, None), 8, "| fs_mm | 1.62 | -40 | 5 | 4 | 1 | 0 |")):
             with self.subTest(record=name):
                 text, _ = write_mc_record([self.samples(kstars)], mc={"n": n})
                 self.assertIn(listed, text)
@@ -241,13 +251,27 @@ class WriteMCLimitsDerivedFromInputs(unittest.TestCase):
                     self.assertNotIn(old, self.limits(text))
 
     def test_short_run_reports_its_own_counts(self):
-        text, _ = write_mc_record([self.samples((10, 12, 14, None))], mc={"n": 8, "seed": 7})
+        text, _ = write_mc_record([self.samples((10, 12, 14, 16, None))], mc={"n": 8, "seed": 7})
         lim = self.limits(text)
-        self.assertIn("| fs_mm | 1.62 | -40 | 4 | 3 | 0 | 0 |", text)  # the lost unit is listed: 4 requested, 3 valid
+        self.assertIn("| fs_mm | 1.62 | -40 | 5 | 4 | 0 | 0 |", text)  # the lost unit is listed: 5 requested, 4 valid
         self.assertIn("8 samples were requested per point; fewer valid ladders landed at 1 of 1 points", lim)
         self.assertIn("the n valid column, not the request, is the sample size per point", lim)
-        self.assertIn(f"1/sqrt(2(n-1)) = {100 / math.sqrt(4):.0f} % at the smallest n valid, 3", lim)
-        self.assertIn(f"(rule of three: at 95 % confidence p < 3/n valid per point; {3 / 3:.2f} at the smallest n valid, 3)", lim)
+        self.assertIn(f"1/sqrt(2(n-1)) = {100 / math.sqrt(6):.0f} % at the smallest n valid, 4", lim)
+        self.assertIn(f"(rule of three: at 95 % confidence p < 3/n valid per point; {3 / 4:.2f} at the smallest n valid, 4)", lim)
+
+    def test_all_lost_point_sets_smallest_n_valid_to_zero(self):
+        """A point where every unit failed lands in `fail` alone, not `pts`: n_min must come from
+        `covered` (0), not `pts.values()` (4), so Limits neither claims 4 as the smallest n valid
+        nor states a sampling error or rule-of-three bound derived from it."""
+        two = self.samples((10, 12, 14, 16)) + [mc_sample(rc.LADDER, "sf_mm", 1.98, 125, None, i) for i in range(4)]
+        text, _ = write_mc_record([two], mc={"n": 4, "seed": 7})
+        lim = self.limits(text)
+        self.assertIn("| fs_mm | 1.62 | -40 | 4 | 4 | 0 | 0 |", text)
+        self.assertIn("| sf_mm | 1.98 | 125 | 4 | 0 | 0 | 0 | - | - | - | - | - | - |", text)
+        self.assertIn("4 samples were requested per point; fewer valid ladders landed at 1 of 2 points", lim)
+        self.assertIn("Sigma has relative sampling error about 1/sqrt(2(n-1)).", lim)
+        for bad in ("at the smallest n valid, 4", "zero no-flip count", "rule of three"):
+            self.assertNotIn(bad, lim)
 
     def test_covered_points_come_from_the_report(self):
         text, _ = write_mc_record([self.samples((10, 12, 14))], mc={"n": 3})
