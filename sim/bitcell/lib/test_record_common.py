@@ -1388,6 +1388,86 @@ class RefusesBeforeWritingEvidence(unittest.TestCase):
                                     requests / "col_write0.request.json")
 
 
+class BitcellRecordEvidence(unittest.TestCase):
+    """Replay the archived bitcell reports with a fixed SNM result for the unarchived waveforms."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = pathlib.Path(tmp.name)
+        self.ev = self.tmp / "ev"
+        self.out = self.tmp / "record.md"
+        self.original = REPO / "sim/bitcell/corners/20261018-040941-91ba071"
+        self.inputs = {}
+        for archive in self.original.glob("*.json.gz"):
+            path = self.tmp / archive.stem
+            with gzip.open(archive) as f:
+                path.write_bytes(f.read())
+            self.inputs[path.stem] = str(path)
+        self.argv = ["make_record.py", "--id", "fixture", "--out", str(self.out), "--evidence", str(self.ev),
+                     "--read", self.inputs["read_snm_corners.report"], str(self.tmp / "read"),
+                     "--hold", self.inputs["hold_snm_corners.report"], str(self.tmp / "hold"),
+                     "--write", self.inputs["write_trip_corners.report"],
+                     "--mc-report-read", self.inputs["mc_read_snm.report0"],
+                     "--mc-report-hold", self.inputs["mc_hold_snm.report0"]]
+        self.argv += ["--mc-read", str(self.tmp / "mc-read"), "--mc-hold", str(self.tmp / "mc-hold")]
+        sample = self.tmp / "mc-read/tt_mm_1p620V_25C_mc0"
+        sample.mkdir(parents=True)
+        (sample / "waveform.raw.json").write_text("{}")
+        for patch in (mock.patch.object(sys, "argv", self.argv),
+                      mock.patch.object(make_record, "git_short_sha", return_value="fixture"),
+                      mock.patch.object(make_record.sa, "snm_for", return_value=((0.1, 0.2), (0.3, 0.4)))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_load_each_report_once(self):
+        # The same input can also be requested under two numbered archive names.
+        self.argv.insert(self.argv.index("--mc-report-hold"), self.inputs["mc_read_snm.report0"])
+        with mock.patch.object(json, "load", wraps=json.load) as loads:
+            make_record.main()
+        self.assertCountEqual([str(call.args[0].name) for call in loads.call_args_list],
+                              [*self.inputs.values(), str(REPO / "design/bitcell/sizing.json")])
+
+    def test_reproduce_archives_and_record_rows(self):
+        make_record.main()
+        self.assertCountEqual([p.name for p in self.ev.iterdir()], [p.name for p in self.original.glob("*.json.gz")])
+        for p in self.ev.iterdir():
+            self.assertEqual(p.read_bytes(), (self.original / p.name).read_bytes(), p.name)
+        lines = self.out.read_text().splitlines()
+        self.assertIn("| tt/1.620V/-40C | 0.3000 | 0.1000 | 0.3000 | 0.1000 | 0.506 (10) |", lines)
+        self.assertIn("- write trip minimum 0.203 V at fs/1.620V/125C; "
+                      "corners with no flip or a non-monotone ladder: none", lines)
+        self.assertEqual(lines.count("- n=60 samples per point, seed=20261018, vary=mismatch, "
+                                     "k_sigma=3.0; merged report `ev/` (gz)"), 2)
+
+    def assert_missing_environment_refused(self, name):
+        path = pathlib.Path(self.inputs[name])
+        report = json.loads(path.read_bytes())
+        del report["environment"]
+        path.write_text(json.dumps(report))
+        with self.assertRaisesRegex(KeyError, "environment"):
+            make_record.main()
+        self.assertFalse(self.ev.exists())
+        self.assertFalse(self.out.exists())
+
+    def test_missing_read_environment_leaves_no_output(self):
+        self.assert_missing_environment_refused("read_snm_corners.report")
+
+    def test_missing_mc_environment_leaves_no_output(self):
+        self.assert_missing_environment_refused("mc_read_snm.report0")
+
+    def test_mc_report_without_artifacts_still_requires_environment(self):
+        del self.argv[self.argv.index("--mc-read"):]
+        self.assert_missing_environment_refused("mc_read_snm.report0")
+
+    def test_mc_statistics_failure_leaves_no_output(self):
+        with mock.patch.object(make_record, "mc_stats", side_effect=ValueError("MC statistics failed")):
+            with self.assertRaisesRegex(ValueError, "MC statistics failed"):
+                make_record.main()
+        self.assertFalse(self.ev.exists())
+        self.assertFalse(self.out.exists())
+
+
 class ColumnRecordLoadsEachBenchOnce(unittest.TestCase):
     """Issue #280: the column writer's tables and archives derive from one read per bench.
 
