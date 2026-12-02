@@ -68,9 +68,10 @@ def waveform_series(path, names):
     return [p[vn.index("time")] for p in pts], {n: [p[i] for p in pts] for n, i in idx.items()}
 
 
-def read_rows(scratch, bench):
+def read_rows(scratch, bench, rep):
+    """Read-ladder rows [(cname, values | None)] of the already loaded report `rep`; `scratch`
+    and `bench` locate the corner waveform.raw.json artifacts the t_sa column reads."""
     want = 1 if bench.endswith("1") else 0
-    rep = load_bench(scratch, bench)
     rows = []
     for c in rep["corners"]:
         vdd, m = c["supply_v"]["vvdd"], meas(c)
@@ -101,11 +102,11 @@ def read_rows(scratch, bench):
                                     low_fail=not ok[0], all_state_ok=all(st),
                                     dv=None if i is None else m[f"dv{i:02d}"],
                                     tsa=tsa, bump=m["bump"], hs=(m["hs1"], m["hs2"]), vdd=vdd)))
-    return rep, rows
+    return rows
 
 
-def write_rows(scratch, bench, want):
-    rep = load_bench(scratch, bench)
+def write_rows(rep, want):
+    """Write-ladder rows [(cname, values | None)] of the already loaded report `rep`."""
     rows = []
     for c in rep["corners"]:
         vdd, m = c["supply_v"]["vvdd"], meas(c)
@@ -117,17 +118,18 @@ def write_rows(scratch, bench, want):
         i = ladder_min(ok)
         rows.append((cname(c), dict(wmin=None if i is None else gen.WRITE_W[i], first_ok=ok[0],
                                     nflip=sum(ok), hs=(m["hs1"], m["hs2"]), vdd=vdd)))
-    return rep, rows
+    return rows
 
 
-def snm_rows(scratch, bench):
-    rep = load_bench(scratch, bench)
+def snm_rows(scratch, bench, rep):
+    """Deterministic-SNM rows {cname: (eye, pinned)} of the already loaded report `rep`; `scratch`
+    and `bench` locate the corner waveform.raw.json artifacts the extractor reads."""
     rows = {}
     for c in rep["corners"]:
         d = scratch / bench / dirname(c["corner_id"])
         (plo, phi), (elo, ehi) = sa.snm_for(d / "waveform.raw.json", False)
         rows[cname(c)] = (min(elo, ehi), min(plo, phi))
-    return rep, rows
+    return rows
 
 
 def f(x, nd=3):
@@ -149,16 +151,22 @@ def main():
     # alike (the SNM benches' via snm_rows, the read benches' via read_rows) -- is read before
     # the evidence directory is created (issues #129, #172 and #174): a missing or unparseable
     # one must refuse before any artifact lands, not after earlier benches' .json.gz files are
-    # already on disk. Loads first, mkdir second, writes third.
+    # already on disk. Loads first, mkdir second, writes third. The row helpers take the reports
+    # from that one load and return only the rows, so a table and its archived input can never
+    # describe different reads of the same scratch file, and every table -- the write tables
+    # included -- is built before the mkdir (issue #280).
     def sha(p):
         return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()[:16]
 
     reps = {b: load_bench(scratch, b) for b in BENCHES}
     request_sha = {b: sha(repo / f"sim/column/requests/{b}.request.json") for b in BENCHES}
-    r0rep, r0 = read_rows(scratch, "col_read0")
-    r1rep, r1 = read_rows(scratch, "col_read1")
-    rrep, rs = snm_rows(scratch, "col_read_snm")
-    hrep, hs = snm_rows(scratch, "col_hold_snm")
+    r0 = read_rows(scratch, "col_read0", reps["col_read0"])
+    r1 = read_rows(scratch, "col_read1", reps["col_read1"])
+    rs = snm_rows(scratch, "col_read_snm", reps["col_read_snm"])
+    hs = snm_rows(scratch, "col_hold_snm", reps["col_hold_snm"])
+    w0 = write_rows(reps["col_write0"], 0)
+    w1 = write_rows(reps["col_write1"], 1)
+    nw = write_rows(reps["col_write0_nowen"], 0)
     ev.mkdir(parents=True, exist_ok=True)
     for b in BENCHES:
         save_gz_json(ev / f"{b}.report.json.gz", reps[b])
@@ -205,9 +213,6 @@ def main():
     L += [""]
 
     # ---- write completion
-    w0rep, w0 = write_rows(scratch, "col_write0", 0)
-    w1rep, w1 = write_rows(scratch, "col_write1", 1)
-    nrep, nw = write_rows(scratch, "col_write0_nowen", 0)
     L += ["## Write completion (write-pulse-width ladder, 45 corners)", "",
           "`w_min` = smallest WL + WEN pulse width (ns) from which every longer pulse writes the cell; ladder 0.05 .. 0.80 step 0.05, then 1.0, 1.25, 1.5, 2.0. "
           "`NONE` = the cell is not written even by the 2.0 ns pulse. `flips` = trials (of 20) that wrote the cell.", "",

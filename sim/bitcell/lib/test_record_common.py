@@ -171,6 +171,117 @@ def controls_record(levels, kstars=(10, 12, 14), mc=None, read_snm=False, base=N
         return (tmp / "record.md").read_text(), files
 
 
+# The two corners every populated column fixture corner set is built from (process, VDD, T).
+COLUMN_CORNERS = (("tt", 1.8, 25), ("ss", 1.6, -40))
+
+
+def column_corner(proc, vdd, temp, values):
+    """A `klt sim` report corner carrying `values` ({name: value}) as its measurements, named
+    the way the writer's cname() spells it (<process>/<vvdd>V/<temp>C)."""
+    return {"corner_id": f"{proc}/{vdd:.3f}V/{temp}C", "process": proc, "supply_v": {"vvdd": vdd},
+            "temperature_c": temp, "measurements": [{"name": k, "value": v} for k, v in values.items()]}
+
+
+def column_read_corner(proc, vdd, temp, dmin_k, want, dv, bump, hs):
+    """A read-bench corner whose ladder first passes at trial `dmin_k` and passes at every later
+    trial: every trial before it reads wrongly (DOUT and Q both at the wrong rail), so
+    ladder_min(ok) is `dmin_k` and `fail@0` / `state kept` have both outcomes in one fixture."""
+    ms = {}
+    for k in range(len(make_column_record.gen.READ_D)):
+        rail = (1.0 if want else 0.0) if k >= dmin_k else (0.0 if want else vdd)
+        ms[f"dout{k:02d}"] = rail
+        ms[f"q{k:02d}"] = rail
+        ms[f"dv{k:02d}"] = dv
+    ms.update(bump=bump, hs1=hs[0], hs2=hs[1])
+    return column_corner(proc, vdd, temp, ms)
+
+
+def column_write_corner(proc, vdd, temp, wmin_k, want):
+    """A write-bench corner whose ladder first writes the cell at trial `wmin_k` and at every
+    later trial (None = never, the negative control's shape: WEN held low, the cell keeps
+    its stored 1 whichever value DIN carries)."""
+    ms = {}
+    for k in range(len(make_column_record.gen.WRITE_W)):
+        wrote = wmin_k is not None and k >= wmin_k
+        ms[f"q{k:02d}"] = (1.0 if want else 0.0) if wrote else (0.0 if want else vdd)
+    ms.update(hs1=vdd, hs2=vdd)
+    return column_corner(proc, vdd, temp, ms)
+
+
+def column_read1_waveform(n):
+    """A read-1 corner's waveform.raw.json (time in s, as ngspice writes it) with `n` SAE rising
+    edges 10 ns apart, DOUT rising from 0 to 1.0 V over the 0.3 ns after each one: the writer's
+    crossing() puts the first DOUT 50 % crossing 0.27 ns after the first SAE rise."""
+    pts = []
+    for k in range(n):
+        pts += [[(10 * k) * 1e-9, 0.0, 0.0], [(10 * k + 0.5) * 1e-9, 1.0, 0.0],
+                [(10 * k + 0.8) * 1e-9, 1.0, 1.0], [(10 * k + 9.0) * 1e-9, 0.0, 1.0]]
+    return {"variables": [{"name": "time"}, {"name": "v(sae)"}, {"name": "v(dout)"}], "points": pts}
+
+
+def column_stub_snm_for(path, pair):
+    """Stand-in for snm_from_artifacts.snm_for over the column fixture: reads the corner's
+    waveform.raw.json (a missing or unparseable one raises exactly what the real extractor's
+    open/json.load would, like _stub_snm_for) and answers the (pinned, eye) pairs the fixture
+    stored in it, so the SNM tables hold values without the pinned extractor."""
+    wf = json.load(open(path))
+    return tuple(wf["pinned"]), tuple(wf["eye"])
+
+
+def column_fixture(tmp):
+    """A complete, populated column-bench scratch for make_column_record.py: every bench in the
+    writer's ordered roster (make_column_record.BENCHES, the module-level name the writer itself
+    loads and gzips in) carries a parseable report, and the seven transient and SNM benches carry
+    two real-shaped corners each so the writer's read, write and SNM tables all hold values (the
+    four Monte Carlo benches are loaded and archived only). Returns (argv, scratch, ev, reps):
+    the writer's argv and `reps`, bench -> the fixture report both the tables and the archives
+    must derive from (issue #280).
+
+    The corners are COLUMN_CORNERS: tt/1.800V/25C and ss/1.600V/-40C, the latter's read and
+    write ladders first passing at a later trial, so d_min and w_min index into the ladder rather
+    than sitting at step 0, and its write1 never completing (the NONE row). Read 1's first corner
+    carries a waveform (t_sa = 0.27 ns) and its second none (tsa=None, the supported absent case,
+    #176); the SNM benches' waveform files carry the stubbed extraction result.
+    """
+    tmp = pathlib.Path(tmp)
+    scratch = tmp / "scratch"
+    scratch.mkdir()
+    for b in make_column_record.BENCHES:
+        (scratch / f"{b}.json").write_text('{"corners": [], "environment": {}}')
+    (proc, vdd, temp), (proc2, vdd2, temp2) = COLUMN_CORNERS
+    snm = {"col_read_snm": ((0.30, 0.35, 0.40, 0.45), (0.22, 0.26, 0.31, 0.36)),
+           "col_hold_snm": ((0.28, 0.33, 0.37, 0.41), (0.20, 0.24, 0.29, 0.33))}
+    corners = {
+        "col_read0": [column_read_corner(proc, vdd, temp, 0, 0, 0.12, 0.05, (vdd, vdd)),
+                      column_read_corner(proc2, vdd2, temp2, 4, 0, 0.08, 0.10, (vdd2, vdd2))],
+        "col_read1": [column_read_corner(proc, vdd, temp, 0, 1, 0.15, 0.06, (1.79, 1.80)),
+                      column_read_corner(proc2, vdd2, temp2, 2, 1, 0.09, 0.10, (1.58, 1.60))],
+        "col_write0": [column_write_corner(proc, vdd, temp, 0, 0), column_write_corner(proc2, vdd2, temp2, 5, 0)],
+        "col_write1": [column_write_corner(proc, vdd, temp, 3, 1), column_write_corner(proc2, vdd2, temp2, None, 1)],
+        "col_write0_nowen": [column_write_corner(proc, vdd, temp, None, 0), column_write_corner(proc2, vdd2, temp2, None, 0)],
+        "col_read_snm": [column_corner(proc, vdd, temp, {}), column_corner(proc2, vdd2, temp2, {})],
+        "col_hold_snm": [column_corner(proc, vdd, temp, {}), column_corner(proc2, vdd2, temp2, {})],
+    }
+    reps = {}
+    for b in make_column_record.BENCHES:
+        rep = {"corners": corners.get(b, []), "environment": {}}
+        reps[b] = rep
+        (scratch / f"{b}.json").write_text(json.dumps(rep))
+    n = len(make_column_record.gen.READ_D)
+    for b, cs in corners.items():
+        for j, c in enumerate(cs):
+            d = scratch / b / rc.dirname(c["corner_id"])
+            d.mkdir(parents=True)
+            if b == "col_read1" and j == 0:
+                (d / "waveform.raw.json").write_text(json.dumps(column_read1_waveform(n)))
+            elif b in snm:
+                plo, phi, elo, ehi = snm[b][j]
+                (d / "waveform.raw.json").write_text(json.dumps({"pinned": [plo, phi], "eye": [elo, ehi]}))
+    argv = ["make_column_record.py", "--id", "fixture", "--out", str(tmp / "record.md"),
+            "--evidence", str(tmp / "ev"), "--scratch", str(scratch)]
+    return argv, scratch, tmp / "ev", reps
+
+
 class DeclaredOnce(unittest.TestCase):
     """Issue #76: one declaration, so the emitter and the validator cannot drift apart."""
 
@@ -946,6 +1057,12 @@ class RefusesBeforeWritingEvidence(unittest.TestCase):
 
     Issue #176 extends it to the read benches' waveform.raw.json (read_rows): present but
     unparseable refuses; absent stays a supported input (tsa=None), the wf.exists() guard.
+
+    Issue #280 closes the last gap of that ordering: the read, write and SNM row helpers
+    reopened seven of the eleven reports, the three write ones only after every archive had
+    landed, so a write report that parsed but carried a corner without `supply_v` raised
+    KeyError with all eleven .json.gz on disk and no record (the positive counterpart, one
+    load per bench, is ColumnRecordLoadsEachBenchOnce).
     """
 
     def stub_provenance(self):
@@ -1165,7 +1282,7 @@ class RefusesBeforeWritingEvidence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             argv, _, _ = self.column_read1_argv(td, None)
             scratch = pathlib.Path(argv[argv.index("--scratch") + 1])
-            rep, rows = make_column_record.read_rows(scratch, "col_read1")
+            rows = make_column_record.read_rows(scratch, "col_read1", make_column_record.load_bench(scratch, "col_read1"))
             (cid, x), = rows
             self.assertEqual(cid, "tt/1.800V/25C")
             self.assertEqual(x["dmin"], make_column_record.gen.READ_D[0])
@@ -1176,6 +1293,20 @@ class RefusesBeforeWritingEvidence(unittest.TestCase):
             self.assertEqual(x["bump"], 0.0)
             self.assertEqual(x["hs"], (1.8, 1.8))
             self.assertEqual(x["vdd"], 1.8)
+
+    def test_column_malformed_write_corner_writes_nothing(self):
+        """Issue #280: a write report that parses but carries a corner without `supply_v` used to
+        raise KeyError in write_rows -- a reopen that ran after the mkdir and all eleven report
+        gzips had landed, so the evidence directory was left full with no Markdown record beside
+        it (the distinguishing measurement: 11 left, pre-change). The write rows are now derived
+        from the already-loaded reports before the mkdir: neither the evidence directory nor the
+        record is created at all."""
+        with tempfile.TemporaryDirectory() as td:
+            argv, ev, _ = self.column_argv(
+                td, '{"corners": [{"corner_id": "tt/1.800V/25C", "measurements": []}], "environment": {}}')
+            self.assert_refused(make_column_record.main, argv, ev, KeyError)
+            self.assertFalse(ev.exists(), "refusal created the evidence directory")
+            self.assertFalse((pathlib.Path(td) / "record.md").exists(), "refusal wrote the record")
 
     @staticmethod
     def sizing_repo(tmp, body):
@@ -1255,6 +1386,78 @@ class RefusesBeforeWritingEvidence(unittest.TestCase):
             with mock.patch.object(make_column_record, "repo", repo):
                 self.assert_refused(make_column_record.main, argv, ev, FileNotFoundError,
                                     requests / "col_write0.request.json")
+
+
+class ColumnRecordLoadsEachBenchOnce(unittest.TestCase):
+    """Issue #280: the column writer's tables and archives derive from one read per bench.
+
+    The writer loads its eleven bench reports into `reps` for the archives, and the read, write
+    and SNM row helpers used to reopen seven of them -- the three write ones only after every
+    archive had landed -- so a table and its archived input could describe different reads of
+    the same scratch file (a scratch copy removed between the two reads left all eleven archives
+    with no record; the malformed-corner refusal is
+    RefusesBeforeWritingEvidence.test_column_malformed_write_corner_writes_nothing). The
+    helpers now take the loaded report and return only the rows, and the write tables are built
+    before the evidence directory exists.
+    """
+
+    def setUp(self):
+        """Run the writer over column_fixture with the SNM extraction stubbed and every report
+        load counted (a wrapper around the real record_common.load, so the loads really
+        happen); the provenance lookups answer rc 0 (same shape as stub_provenance)."""
+        fake = subprocess.CompletedProcess([], 0, stdout="stub", stderr="")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = pathlib.Path(tmp.name)
+        self.argv, self.scratch, self.ev, self.reps = column_fixture(tmp.name)
+        with mock.patch.object(subprocess, "run", return_value=fake), \
+                mock.patch.object(make_column_record.sa, "snm_for", column_stub_snm_for), \
+                mock.patch.object(make_column_record, "load", wraps=rc.load) as loads, \
+                mock.patch.object(sys, "argv", self.argv):
+            make_column_record.main()
+        self.loads = [pathlib.Path(c.args[0]).name for c in loads.call_args_list]
+        self.record = (self.tmp / "record.md").read_text()
+
+    def test_each_bench_loaded_once_in_roster_order(self):
+        """Pre-change: 18 loads for the 11 inputs -- the roster, then the seven row-helper
+        reopens (read0, read1, read_snm, hold_snm, write0, write1, write0_nowen)."""
+        self.assertEqual(self.loads, [f"{b}.json" for b in make_column_record.BENCHES])
+
+    def test_archives_are_the_loaded_reports(self):
+        """Every archive is the byte-reproducible gzip-JSON of the very report object the tables
+        were built from (one read, so the two can never disagree). The reference is written
+        under the same basename: gzip stores it in the header, so a differently named file
+        would never compare byte-equal."""
+        refdir = self.tmp / "ref"
+        refdir.mkdir()
+        for b in make_column_record.BENCHES:
+            ref = refdir / f"{b}.report.json.gz"
+            rc.save_gz_json(ref, self.reps[b])
+            self.assertEqual((self.ev / f"{b}.report.json.gz").read_bytes(), ref.read_bytes(), b)
+        self.assertEqual(sorted(p.name for p in self.ev.iterdir()),
+                         sorted(f"{b}.report.json.gz" for b in make_column_record.BENCHES))
+
+    def test_tables_hold_the_fixture_values(self):
+        """The read, write, negative-control, SNM and summary lines the pre-change writer
+        produced over this same fixture: the refactor moves when the rows are built, not what
+        they say. Every row carries the later-trial d_min / w_min of the ss corner, the NONE
+        write, the 0.27 ns t_sa of the one read-1 corner with a waveform and the `-` of the
+        one without."""
+        lines = self.record.splitlines()
+        for want in [
+                "| tt/1.800V/25C | 0.00 | 0.120 | 0.050 | 0.00 | 0.270 | 0.270 | 0.150 | 0.060 | False | True | 1.79/1.80 |",
+                "| ss/1.600V/-40C | 0.20 | 0.080 | 0.100 | 0.10 | - | - | 0.090 | 0.100 | True | False | 1.58/1.60 |",
+                "| tt/1.800V/25C | 0.05 | 20 | 0.20 | 17 |",
+                "| ss/1.600V/-40C | 0.30 | 15 | NONE | 0 |",
+                "Corners where a write is never completed within 2.0 ns: [('ss/1.600V/-40C', 'write1', 0)].",
+                "Same ladder, 2 corners, DIN = 0 but WEN held low: trials that wrote the cell (must be 0 everywhere): 0 of 40; "
+                "corners with no value: none.",
+                "| tt/1.800V/25C | 0.4000 | 0.3000 | 0.3700 | 0.2800 |",
+                "| ss/1.600V/-40C | 0.3100 | 0.2200 | 0.2900 | 0.2000 |",
+                "- slowest read access (read 1, WL to DOUT): 0.27 ns at tt/1.800V/25C; corners without a clean read ladder: none",
+                "- write completion not reached within 2.0 ns: [('ss/1.600V/-40C', 'write1', 0)]",
+                "- in-situ read SNM minimum 0.3100 V at ss/1.600V/-40C; hold 0.2900 V at ss/1.600V/-40C"]:
+            self.assertIn(want, lines)
 
 
 unittest.main()
