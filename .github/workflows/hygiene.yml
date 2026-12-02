@@ -96,6 +96,9 @@ jobs:
       - name: ERC runner gates klt exits, --write validates before copying
         run: python3 -I verification/hygiene/test_erc_exit_gate.py
 
+      - name: PEX extract-only wrapper gates klt exits, validator writes meta.json (PDK-free)
+        run: python3 -I design/macro/lvs/test_run_pex.py
+
       - name: Extracted-DUT SNM measurement path tests (PDK-free)
         run: python3 -I sim/column/lib/test_snm_pex.py
 
