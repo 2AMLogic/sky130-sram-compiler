@@ -14,8 +14,10 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "sim/lib"))
 import make_column_tb  # noqa: E402
 import snm_pex as sp  # noqa: E402
+import spice_cards  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 REF_SPICE = ROOT / "design/macro/lvs/sram_snm_halfcell_col64.spice"
@@ -162,6 +164,13 @@ class SnmPexTests(unittest.TestCase):
         vectors and request helpers; it must never carry its own copy."""
         for name in ("ROWS", "SNM_SWEEP", "SNM_TIMEOUT_S", "SNM_TRIP", "SNM_SAVE", "base_req", "probe_of"):
             self.assertIs(getattr(sp, name), getattr(make_column_tb, name), name)
+
+    def test_continuation_handling_is_the_shared_spice_cards_reader(self):
+        """The '+' continuation reader is sim/lib/spice_cards, shared with validate_pex.py (#282)
+        so both PEX readers see the same pins for one netlist; this module must never carry its
+        own copy."""
+        self.assertIs(sp.logical_cards, spice_cards.logical_cards)
+        self.assertFalse(hasattr(sp, "_logical_spice_lines"))
 
     def test_parse_subckt_pins_rejects_mismatch(self):
         with self.assertRaises(ValueError):
