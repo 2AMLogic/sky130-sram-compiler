@@ -25,18 +25,16 @@ from record_common import LADDER, dirname, fmt_mc, git_short_sha, klt_version_of
 repo = here.parents[2]
 
 
-def snm_table(report, art):
-    rep = json.load(open(report))
+def snm_table(rep, art):
     rows = {}
     for c in rep["corners"]:
         d = pathlib.Path(art) / dirname(c["corner_id"])
         (plo, phi), (elo, ehi) = sa.snm_for(d / "waveform.raw.json", False)
         rows[c["corner_id"]] = (min(elo, ehi), min(plo, phi))
-    return rep, rows
+    return rows
 
 
-def write_table(report):
-    rep = json.load(open(report))
+def write_table(rep):
     rows = {}
     for c in rep["corners"]:
         vdd = c["supply_v"]["vvdd"]
@@ -46,7 +44,7 @@ def write_table(report):
             continue
         k, mono, n = w
         rows[c["corner_id"]] = (k, vdd * k / (n - 1) if k >= 0 else None, mono, n)
-    return rep, rows
+    return rows
 
 
 def sha(p):
@@ -71,27 +69,27 @@ def main():
     # artifact lands, not after the evidence .json.gz files are on disk.
     git = git_short_sha(repo)
 
-    # Every input -- report and repo-tracked constant alike -- is read before the evidence
-    # directory is created (issues #129 and #172): a missing or unparseable one must refuse
-    # before any artifact lands, not after earlier benches' .json.gz files are already on disk.
-    # Same shape as make_write_mc_record.py: loads first, mkdir second, writes third.
-    saved = [(a.read[0], "read_snm_corners.report"), (a.hold[0], "hold_snm_corners.report"),
-             (a.write, "write_trip_corners.report")]
-    saved += [(p, f"mc_read_snm.report{i}") for i, p in enumerate(a.mc_report_read)]
-    saved += [(p, f"mc_hold_snm.report{i}") for i, p in enumerate(a.mc_report_hold)]
-    loaded = [(name, json.load(open(src))) for src, name in saved]
-    sizing = json.load(open(repo / "design/bitcell/sizing.json"))
+    # Render from the same inputs we archive. Finish all input reads and calculations before
+    # creating the evidence directory so a malformed report cannot leave partial evidence.
+    archives = [(a.read[0], "read_snm_corners.report"), (a.hold[0], "hold_snm_corners.report"),
+                (a.write, "write_trip_corners.report")]
+    archives += [(p, f"mc_read_snm.report{i}") for i, p in enumerate(a.mc_report_read)]
+    archives += [(p, f"mc_hold_snm.report{i}") for i, p in enumerate(a.mc_report_hold)]
+    reports = {}
+    for src, _ in archives:
+        if src not in reports:
+            with open(src) as f:
+                reports[src] = json.load(f)
+    with (repo / "design/bitcell/sizing.json").open() as f:
+        sizing = json.load(f)
     request_sha = {req: sha(repo / f"sim/bitcell/requests/{req}.request.json")[:16]
                    for req in ("read_snm_corners", "hold_snm_corners", "write_trip_corners")}
 
-    rrep, rread = snm_table(*a.read)
-    hrep, rhold = snm_table(*a.hold)
-    wrep, rwrite = write_table(a.write)
-
+    rrep, hrep, wrep = reports[a.read[0]], reports[a.hold[0]], reports[a.write]
+    rread = snm_table(rrep, a.read[1])
+    rhold = snm_table(hrep, a.hold[1])
+    rwrite = write_table(wrep)
     ev = pathlib.Path(a.evidence)
-    ev.mkdir(parents=True, exist_ok=True)
-    for name, rep in loaded:
-        save_gz_json(ev / f"{name}.json.gz", rep)
 
     def remote(rep):
         r = rep["environment"].get("remote", {})
@@ -135,11 +133,17 @@ def main():
           f"- read SNM minimum {rmin[1][0]:.4f} V at {rmin[0]}; all > 0: {all(v[0] > 0 for v in rread.values())}",
           f"- hold SNM minimum {hmin[1][0]:.4f} V at {hmin[0]}; all > 0: {all(v[0] > 0 for v in rhold.values())}",
           f"- write trip minimum {wmin[1][1]:.3f} V at {wmin[0]}; corners with no flip or a non-monotone ladder: {bad_w or 'none'}", ""]
+
+    def mc_params(paths):
+        return [reports[p]["environment"].get("monte_carlo", {}) for p in paths]
+
+    # Archive-only MC reports still need valid metadata, even when there are no MC tables.
+    mc_read, mc_hold = mc_params(a.mc_report_read), mc_params(a.mc_report_hold)
     if a.mc_read or a.mc_hold:
         L += ["## Monte Carlo (per-instance mismatch, `_mm` sections, two independent half cells, pair extraction)", ""]
-        for nm, dirs, reps in (("read SNM", a.mc_read, a.mc_report_read), ("hold SNM", a.mc_hold, a.mc_report_hold)):
+        for nm, dirs, params, det in (("read SNM", a.mc_read, mc_read, rread),
+                                      ("hold SNM", a.mc_hold, mc_hold, rhold)):
             if dirs:
-                det = rread if nm.startswith("read") else rhold
                 detk = {}
                 for cid, v in det.items():
                     proc, vdd, temp = cid.split("/")
@@ -147,9 +151,7 @@ def main():
                 L += [f"### {nm}", ""] + fmt_mc(mc_stats(dirs), detk) + [""]
                 L.append("jobs: " + ", ".join(sorted({pathlib.Path(d).name for d in dirs})))
                 L.append("")
-            for p in reps:
-                rep = json.load(open(p))
-                mc = rep["environment"].get("monte_carlo", {})
+            for mc in params:
                 L.append(f"- n={mc.get('n')} samples per point, seed={mc.get('seed')}, vary={mc.get('vary')}, "
                          f"k_sigma={mc.get('k_sigma')}; merged report `{ev.name}/` (gz)")
             L.append("")
@@ -163,8 +165,12 @@ def main():
           "- Read/hold use decoupled half-cell fixtures whose sizes come from the same `sizing.json` as the schematic and layout; they model no layout parasitics (no PEX).",
           "- The fleet image PDK is open_pdks c6d73a3; requests set `options.stage_model_inputs` so the models are shipped from the repo-pinned f6eeac7 install (worker `pdk.models_staged` is reported in the gz reports).",
           ""]
+    record = "\n".join(L) + "\n"
+    ev.mkdir(parents=True, exist_ok=True)
+    for src, name in archives:
+        save_gz_json(ev / f"{name}.json.gz", reports[src])
     pathlib.Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-    pathlib.Path(a.out).write_text("\n".join(L) + "\n")
+    pathlib.Path(a.out).write_text(record)
     print("wrote", a.out)
 
 
