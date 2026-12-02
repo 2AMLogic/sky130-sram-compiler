@@ -16,25 +16,10 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "sim/lib"))
 from spice_cards import logical_cards  # noqa: E402
+from time_v import parse_time_v  # noqa: E402
 
 ACCEPTED, CONTRACT, EXTRACTOR = 0, 3, 4
-SIGNAL_LINE = re.compile(r"terminated (by|with) signal|died with non-zero signal")
 ALLOCATION_ERROR = re.compile(r"alloc|out of memory|cannot allocate|bad_alloc|memoryerror", re.I)
-
-
-def parse_time_v(lines):
-    """-> (elapsed_s, peak_rss_kb, exit_signal) from GNU `time -v` output; None where absent."""
-    elapsed_s = peak_rss_kb = signal = None
-    for ln in lines:
-        if "Elapsed (wall clock) time" in ln:
-            t = ln.split("):")[-1].strip().split(":")   # after "(h:mm:ss or m:ss):"
-            elapsed_s = round(sum(float(x) * 60 ** i for i, x in enumerate(reversed(t))), 2)
-        elif "Maximum resident set size" in ln:
-            peak_rss_kb = int(ln.rsplit(":", 1)[1])
-        elif SIGNAL_LINE.search(ln):
-            m = re.search(r"signal (\d+)", ln)
-            signal = int(m.group(1)) if m else -1
-    return elapsed_s, peak_rss_kb, signal
 
 
 def parse_limits(lines):

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """PDK-free unit tests for snm_pex.py, the opt-in extracted-DUT SNM harness (#210)."""
 import contextlib
+import gzip
 import io
 import json
 import math
@@ -24,6 +25,7 @@ REF_SPICE = ROOT / "design/macro/lvs/sram_snm_halfcell_col64.spice"
 PINNED_EXTRACTOR = ROOT / "sim/build/pinned/snm_extract.py"
 FOUR_FILES = ["col_hold_snm.probe.request.json", "col_hold_snm.sp",
               "col_read_snm.probe.request.json", "col_read_snm.sp"]
+SNM_REPORT = ROOT / "sim/column/records/pex-sram_snm_halfcell_col64.report.json.gz"
 
 
 def synthetic_flat_extracted(with_star=True):
@@ -313,6 +315,99 @@ class SnmPexTests(unittest.TestCase):
             self.assertGreater(eye, 0.5)
             self.assertGreater(pinned, 0.5)
             self.assertTrue(math.isfinite(eye) and math.isfinite(pinned))
+
+
+class SnmPexReportTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = pathlib.Path(tmp.name) / "report.json"
+        with gzip.open(SNM_REPORT, "rt") as f:
+            self.report = json.load(f)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, "-I", sp.__file__, *args], capture_output=True, text=True)
+
+    def test_committed_report_and_wall_clock_summary(self):
+        expected = (
+            "run_snm_pex.sh: hold_eye_snm sch=0.707994V ext=0.707859V dev=0.707997V delta=-0.136mV (-0.019%)\n"
+            "run_snm_pex.sh: read_eye_snm sch=0.429380V ext=0.428921V dev=0.429394V delta=-0.459mV (-0.107%)\n"
+        )
+        log = self.path.with_name("time.v")
+        log.write_text("\tElapsed (wall clock) time (h:mm:ss or m:ss): 1:02:03.40\n"
+                       "\tMaximum resident set size (kbytes): 125000\n")
+        summary = expected + "run_snm_pex.sh: wall=1:02:03.40 peak_rss=125000kB klt=0.9.0"
+        self.assertEqual(sp.validate_snm_pex_report(SNM_REPORT, log), summary)
+        result = self.cli("--validate-pex-report", SNM_REPORT, log)
+        self.assertEqual((result.returncode, result.stderr, result.stdout), (0, "", summary + "\n"))
+        self.path.write_text(json.dumps(self.report))
+        result = self.cli("--validate-pex-report", self.path)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(result.stdout, expected + "run_snm_pex.sh: wall=None peak_rss=NonekB klt=0.9.0\n")
+
+    def test_print_pins(self):
+        result = self.cli("--print-pins")
+        self.assertEqual(len(sp.SNM_DUT_PINS), 71)
+        self.assertEqual((result.returncode, result.stderr, result.stdout), (0, "", ",".join(sp.SNM_DUT_PINS) + "\n"))
+
+    def test_uses_shared_time_parser(self):
+        from time_v import parse_time_v
+        self.assertIs(sp.parse_time_v, parse_time_v)
+
+    def assert_refused(self, report_path, diagnostic):
+        with self.assertRaisesRegex(ValueError, diagnostic):
+            sp.validate_snm_pex_report(report_path)
+        result = self.cli("--validate-pex-report", report_path)
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertRegex(result.stderr, diagnostic)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_unreadable_reports(self):
+        self.assert_refused(self.path, "unreadable")
+        for payload in (b"", b"{", b"\xff"):
+            self.path.write_bytes(payload)
+            self.assert_refused(self.path, "unreadable")
+        compressed = self.path.with_suffix(".json.gz")
+        compressed.write_bytes(SNM_REPORT.read_bytes()[:-10])
+        self.assert_refused(compressed, "unreadable")
+
+    def test_malformed_report_and_rows(self):
+        for report, diagnostic in (
+                ([], "object"), ({}, "status"), (dict(self.report, status="error"), "status"),
+                ({"status": "pass"}, "delta"), (dict(self.report, delta={}), "delta"),
+                (dict(self.report, delta=[None]), "delta"), (dict(self.report, delta=[{}]), "spec_row"),
+                (dict(self.report, delta=[{"spec_row": []}]), "spec_row")):
+            with self.subTest(diagnostic=diagnostic):
+                self.path.write_text(json.dumps(report))
+                self.assert_refused(self.path, diagnostic)
+        for name in ("hold_eye_snm", "read_eye_snm"):
+            rows = [r for r in self.report["delta"] if r["spec_row"] != name]
+            self.path.write_text(json.dumps(dict(self.report, delta=rows)))
+            self.assert_refused(self.path, name)
+        del self.report["provenance"]
+        for patch in ({}, {"provenance": []}, {"provenance": {}}, {"provenance": {"klt_version": None}}):
+            self.path.write_text(json.dumps(dict(self.report, **patch)))
+            self.assert_refused(self.path, "provenance.klt_version")
+
+    def test_invalid_eye_measurements(self):
+        row = next(r for r in self.report["delta"] if r["spec_row"] == "read_eye_snm")
+        for field in ("schematic_value", "extracted_value", "device_only_value", "delta_pct"):
+            original = row.pop(field)
+            self.path.write_text(json.dumps(self.report))
+            diagnostic = "read_eye_snm." + field
+            self.assert_refused(self.path, diagnostic)
+            invalid = [True, None, "1", math.nan, math.inf, 10 ** 400]
+            if field != "delta_pct":
+                invalid.extend([0, -1])
+            for value in invalid:
+                with self.subTest(field=field, value=value):
+                    row[field] = value
+                    self.path.write_text(json.dumps(self.report))
+                    self.assert_refused(self.path, diagnostic)
+            row[field] = original
+        row["delta_pct"] = 0
+        self.path.write_text(json.dumps(self.report))
+        self.assertIn("(+0.000%)", sp.validate_snm_pex_report(self.path))
 
 
 if __name__ == "__main__":
