@@ -80,7 +80,7 @@
         "role": "testbench",
         "path": "sim/bitcell/lib/make_controls_record.py",
         "passed": true,
-        "content_hash": "sha256:38bdb19875e609da7043536bfaf00d6125785f5cb5e4e9b159116093b21e4f6a"
+        "content_hash": "sha256:18ea794be7a394292aabf41bdf0185f0dc674106f7290fc0c3fc8b66b2bd2f56"
       },
       {
         "check": "present",

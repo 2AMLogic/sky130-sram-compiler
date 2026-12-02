@@ -593,7 +593,8 @@ class ControlsRecordDerivedFromInputs(unittest.TestCase):
 
     def test_short_run_states_the_range_and_the_smallest_n(self):
         """Two points, uneven on both sides: the per-point counts are a range, the sampling error is the
-        one at the smallest n of each, and the covered axes list both points."""
+        one at the smallest n of each, the covered axes list both points, and the `klt yield` description
+        names that same range rather than the first point's count."""
         a, b = ("fs_mm", 1.62, -40), ("sf_mm", 1.98, 125)
         text, _ = controls_record(rc.LADDER, base={a: [10, 12, 14, 16], b: [8, 9, 10]}, neg={a: [5] * 5, b: [4] * 3})
         lim = text.split("## Limits of this record\n", 1)[1]
@@ -603,6 +604,8 @@ class ControlsRecordDerivedFromInputs(unittest.TestCase):
         self.assertIn("- Write controls cover the same 2 points as the baseline (fs_mm / sf_mm at 1.62 / 1.98 V and "
                       "-40 / 125 C).", lim)
         self.assertIn("a no-flip sample enters as -VDD/32: 0 of 7 baseline samples", text)
+        self.assertIn("the 2 points x 3 to 4 lower-bound trip voltages of the baseline", text)
+        self.assertNotIn("x 4 lower-bound", text)
         self.assertIn("| sf_mm | 1.98 | 125 | 0 | [] | None | NO |", text)  # no determinism samples at b
         self.assertIn("Result: AT LEAST ONE POINT DOES NOT REPRODUCE the deterministic k* (see NO rows).", text)
 

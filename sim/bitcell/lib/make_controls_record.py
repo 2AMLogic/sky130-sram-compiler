@@ -229,7 +229,7 @@ def main():
             break
         except ValueError:
             pass
-    ydesc = (f"the {len(ydoc['measurements'])} points x {len(ydoc['measurements'][0]['samples'])} lower-bound trip voltages "
+    ydesc = (f"the {len(ydoc['measurements'])} points x {n_span(base_counts)} lower-bound trip voltages "
              f"of the baseline, seed {base_seed}, limit min 0 V")
     if "error" in yout:
         yield_note = (f"`klt yield` did not run: `{yout['error']['message']}` (klt `{klt_local}`). No yield, interval or Cpk is "
