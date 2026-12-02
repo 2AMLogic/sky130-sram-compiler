@@ -34,27 +34,17 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "sim/lib"))
 from make_column_tb import ROWS, SNM_SWEEP, SNM_TIMEOUT_S, SNM_TRIP, SNM_SAVE, base_req, probe_of  # noqa: E402
+from spice_cards import logical_cards  # noqa: E402
 
 SNM_DUT_TOP = "sram_snm_halfcell_col64"
 SNM_DUT_PINS = ["BL0", "BLB0", "IN", "OUT", "PCHB", "VDD", "VSS"] + [f"WL{r}" for r in range(ROWS)]
 
 
-def _logical_spice_lines(text):
-    """Join SPICE '+' continuation lines into logical cards."""
-    out = []
-    for raw in text.splitlines():
-        s = raw.strip()
-        if s.startswith("+") and out:
-            out[-1] += " " + s[1:].strip()
-        else:
-            out.append(s)
-    return out
-
-
 def _subckt_block(text, top=SNM_DUT_TOP):
     """Return (pins, body_lines) for `.subckt <top> ... .ends`."""
-    lines = _logical_spice_lines(text)
+    lines = logical_cards(text)
     in_sub = False
     pins = None
     body = []

@@ -14,6 +14,9 @@ import pathlib
 import re
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "sim/lib"))
+from spice_cards import logical_cards  # noqa: E402
+
 ACCEPTED, CONTRACT, EXTRACTOR = 0, 3, 4
 SIGNAL_LINE = re.compile(r"terminated (by|with) signal|died with non-zero signal")
 ALLOCATION_ERROR = re.compile(r"alloc|out of memory|cannot allocate|bad_alloc|memoryerror", re.I)
@@ -46,12 +49,12 @@ def parse_limits(lines):
 
 def parse_netlist(text, top):
     """-> (top pins, .GLOBAL nets, device bulk-node histogram, most frequent first) from
-    extracted.spice. .GLOBAL counts at file level or inside the top subckt only; an `M d g s b`
-    bulk node that is a star-network terminal (`__t<N>`) folds back into its net."""
+    extracted.spice read as logical cards ('+' continuation lines joined). .GLOBAL counts at
+    file level or inside the top subckt only; an `M d g s b` bulk node that is a star-network
+    terminal (`__t<N>`) folds back into its net."""
     pins, globs, bulk = [], [], {}
     in_top = in_sub = False
-    for ln in text.splitlines():
-        s = ln.strip()
+    for s in logical_cards(text):
         if s.upper().startswith(".GLOBAL"):         # file-level (outside any .SUBCKT) or in the top
             if not in_sub or in_top:
                 globs += [g for g in s.split()[1:] if g not in globs]

@@ -260,6 +260,31 @@ class ValidatePex(unittest.TestCase):
         self.assertEqual(globs, ["vsubs", "vdd"])
         self.assertEqual(bulk, {"vsubs": 2, "vdd": 1})
 
+    def test_parse_netlist_joins_continuation_lines(self):
+        """A card the extractor wraps onto `+` lines reports the same interface as the single-line
+        one (#282): the SNM reference's 71-pin header split after every pin, a wrapped .GLOBAL and
+        a wrapped M card, in parse_netlist and in the accepted meta.json alike."""
+        toks = next(ln for ln in (HERE / "sram_snm_halfcell_col64.spice").read_text().splitlines()
+                    if ln.lower().startswith(".subckt sram_snm_halfcell_col64 ")).split()
+        top, pins = toks[1], toks[2:]
+        self.assertEqual(len(pins), 71)
+        parsed = (pins, ["vsubs", "vdd"], {"vss": 1})
+        flat = "\n".join([".GLOBAL vsubs vdd", " ".join(toks), "M0 BL0 WL0 OUT vss nfet W=1 L=0.15", ".ENDS"])
+        self.assertEqual(validate_pex.parse_netlist(flat, top), parsed)
+
+        def wrapped(k):
+            return "\n".join([".GLOBAL vsubs", "+ vdd", " ".join(toks[:2 + k]), "+ " + " ".join(toks[2 + k:]),
+                              "M0 BL0 WL0 OUT vss", "+ nfet W=1 L=0.15", ".ENDS"])
+
+        for k in range(1, len(pins)):
+            with self.subTest(split_after=pins[k - 1]):
+                self.assertEqual(validate_pex.parse_netlist(wrapped(k), top), parsed)
+        for nl in (flat, wrapped(2)):
+            d = self.scratch(netlist=nl)
+            self.assertEqual(validate_pex.validate(d, "layout.gds", top, 4, "klt stub")[0], 0)
+            self.assertEqual(json.loads((d / "meta.json").read_text())["netlist"],
+                             {"pins": pins, "globals": ["vsubs", "vdd"], "device_bulk_nets": {"vss": 1}})
+
     def test_report_defects(self):
         self.assertEqual(validate_pex.report_defects(REPORT), [])
         bad = copy.deepcopy(REPORT)
