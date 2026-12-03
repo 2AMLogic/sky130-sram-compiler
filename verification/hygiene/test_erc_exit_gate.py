@@ -42,13 +42,14 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-RUN_ERC = REPO / "layout/erc/run_erc.sh"
-
-EVIDENCE = ("erc_macro", "erc_control", "erc_macro_severed_vss", "erc_macro_severed_vdd")
+ERC = REPO / "layout/erc"
+sys.path.insert(0, str(ERC))
+from erc_report import EVIDENCE  # noqa: E402
 
 # Structurally valid envelopes in the shape the verdict block grades: the clean
 # one is what the macro and control runs must produce, the findings one what
@@ -94,12 +95,12 @@ exit "$rc"
 # uv stub for `uv run --no-project --with klayout python -I ...`: the two
 # gen_erc_spec.py --check calls exit 0 (the committed specs exist; their
 # content cannot matter here because klt itself is stubbed), and the
-# severed-rail heredoc call fabricates the two GDS files the runner hands to
+# sever subcommand fabricates the two GDS files the runner hands to
 # the stubbed klt.
 UV_STUB = r"""#!/bin/sh
 for last; do :; done
 case "$*" in
-  *" -I - "*) : > "$last/severed_vss.gds"; : > "$last/severed_vdd.gds" ;;
+  *"erc_report.py sever "*) : > "$last/severed_vss.gds"; : > "$last/severed_vdd.gds" ;;
 esac
 exit 0
 """
@@ -115,15 +116,16 @@ class StubEnv(unittest.TestCase):
         self.root = pathlib.Path(tmp.name)
         repo = self.repo = self.root / "repo"
         (repo / "layout/erc").mkdir(parents=True)
-        # The script itself (copy2 keeps the exec bit) and the four committed
-        # evidence files: everything run_erc.sh opens or writes under its
+        # The runner, its helper and the four committed evidence files:
+        # everything run_erc.sh opens or writes under its
         # resolved repo. The specs, generator and GDS inputs are only passed
         # as argv strings -- uv and uvx are stubbed below -- so the scratch
         # copy never needs them.
-        shutil.copy2(RUN_ERC, repo / "layout/erc/run_erc.sh")
+        for script in ("run_erc.sh", "erc_report.py"):
+            shutil.copy2(ERC / script, repo / "layout/erc")
         self.before = {}
         for k in EVIDENCE:
-            data = (REPO / f"layout/erc/{k}.json").read_bytes()
+            data = (ERC / f"{k}.json").read_bytes()
             (repo / f"layout/erc/{k}.json").write_bytes(data)
             self.before[k] = data
         self.bin = self.root / "bin"
@@ -152,6 +154,15 @@ class StubEnv(unittest.TestCase):
 
 
 class ErcGate(StubEnv):
+    def test_malformed_finding_refused_before_any_write(self):
+        report = json.loads(FINDINGS_ENV)
+        report["erc_findings"][0]["rule"] = []
+        result = self.run_erc(KLT_STUB_FINDINGS_ENV=json.dumps(report))
+        self.assert_evidence_untouched()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("erc_macro_severed_vss.json is not a `klt erc` envelope", result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_expected_outcomes_complete_and_write_copies(self):
         r = self.run_erc(write=True)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -208,6 +219,68 @@ class ErcGate(StubEnv):
                     self.assertIn("erc_macro.json", r.stderr)
                     self.assertNotIn("Traceback", r.stderr)
                     self.assert_evidence_untouched()
+
+
+class Grade(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = pathlib.Path(tmp.name)
+        self.dest = self.out / "evidence"
+        self.dest.mkdir()
+
+    def write_reports(self, changes):
+        for name in EVIDENCE:
+            envelope = json.loads(FINDINGS_ENV if "severed" in name else CLEAN_ENV)
+            envelope.update(changes.get(name, {}))
+            (self.out / f"{name}.json").write_text(json.dumps(envelope, indent=3) + "\n\n")
+
+    def grade(self, source, *args):
+        return subprocess.run([sys.executable, "-I", ERC / "erc_report.py", "grade", source, *args],
+                              capture_output=True, text=True, timeout=30)
+
+    def test_committed_summary(self):
+        result = self.grade(ERC)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, (
+            "erc_macro                erc_status=clean findings=[] missing_tie_checked=True skipped=[]\n"
+            "erc_control              erc_status=clean findings=[] missing_tie_checked=True skipped=[]\n"
+            "erc_macro_severed_vss    erc_status=violations findings=['erc.floating_gate', "
+            "'erc.unconnected_net', 'erc.unlabelled_conductor'] missing_tie_checked=True skipped=[]\n"
+            "erc_macro_severed_vdd    erc_status=violations findings=['erc.unconnected_net', "
+            "'erc.unlabelled_conductor'] missing_tie_checked=True skipped=[]\n"
+        ))
+
+    def test_verdicts_and_evidence_copy(self):
+        # Override individual fields so that either the status or findings alone
+        # can fail a clean run. A missed negative control takes precedence (4).
+        cases = [
+            ({"erc_macro": {"erc_findings": [{"rule": "erc.floating_gate"}]}}, 3),
+            ({"erc_control": {"erc_status": "violations"}}, 3),
+            ({"erc_macro_severed_vss": {"erc_findings": []}}, 4),
+            ({"erc_macro": {"erc_status": "violations"}, "erc_macro_severed_vdd": {"erc_findings": []}}, 4),
+        ]
+        for changes, rc in cases:
+            with self.subTest(changes=changes):
+                self.write_reports(changes)
+                result = self.grade(self.out, "--write", self.dest)
+                self.assertEqual(result.returncode, rc, result.stderr)
+                for name in EVIDENCE:
+                    self.assertEqual((self.dest / f"{name}.json").read_bytes(), (self.out / f"{name}.json").read_bytes())
+
+    def test_malformed_last_report_preserves_every_destination(self):
+        for name in EVIDENCE:
+            (self.dest / f"{name}.json").write_bytes(b"previous evidence\n")
+        for change in ({"erc_findings": [{"rule": None}]}, {"erc_findings": [{"rule": []}]},
+                       {"erc_status": 1}):
+            with self.subTest(change=change):
+                self.write_reports({"erc_macro_severed_vdd": change})
+                result = self.grade(self.out, "--write", self.dest)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("erc_macro_severed_vdd.json is not a `klt erc` envelope", result.stderr)
+                self.assertEqual(result.stdout, "")
+                for name in EVIDENCE:
+                    self.assertEqual((self.dest / f"{name}.json").read_bytes(), b"previous evidence\n", name)
 
 
 if __name__ == "__main__":
