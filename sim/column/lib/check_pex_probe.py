@@ -4,9 +4,9 @@
 Usage: check_pex_probe.py <bench> <klt-pex-report.json> [request.json]
 
 `klt pex` reports per-corner values only inside delta[] rows (schematic_value /
-extracted_value), so this rebuilds the klt-sim-shaped report each check_probe.py
-invocation expects -- one per side -- from the envelope itself and runs the very
-same checks on both: the schematic leg must show the bench behaviour on the
+extracted_value), so this rebuilds the klt-sim-shaped report check_probe.check()
+takes -- one per side -- from the envelope itself and runs the very same checks
+on both in-process: the schematic leg must show the bench behaviour on the
 pre-layout netlist, the extracted leg on the parasitic-annotated one. Exit 0 =
 both legs as expected; 1 = not (either leg, named); 2 = the report does not carry
 the per-side evidence (nothing simulated, or no delta rows for the bench).
@@ -16,11 +16,12 @@ Per-side execution is confirmed from the report's own testbenches[].sides blocks
 """
 import json
 import os
-import subprocess
 import sys
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+sys.path.insert(0, HERE)
+import check_probe  # noqa: E402
 
 
 def leg_report(r, bench, side, vdd):
@@ -67,27 +68,26 @@ def main():
     bench, path = sys.argv[1], sys.argv[2]
     req_path = sys.argv[3] if len(sys.argv) > 3 else os.path.join(
         HERE, "..", "requests", "pex", f"{bench}.probe.request.json")
-    vdd = json.load(open(req_path))["corners"]["supply_v"]["vvdd"][0]
+    req = json.load(open(req_path))
+    vdd = req["corners"]["supply_v"]["vvdd"][0]
+    requested = [x["name"] for x in req["measurements"]]
     r = json.load(open(path))
     rc = 0
-    with tempfile.TemporaryDirectory() as tmp:
-        for side in ("schematic", "extracted"):
-            rep, err = leg_report(r, bench, side, vdd)
-            if rep is None:
-                print(f"check_pex_probe: {bench}: {err}")
-                rc = 1
-                continue
-            p = os.path.join(tmp, f"{side}.json")
-            with open(p, "w") as f:
-                json.dump(rep, f)
-            out = subprocess.run([sys.executable, "-I", os.path.join(HERE, "check_probe.py"),
-                                  bench, p, req_path], capture_output=True, text=True)
-            # check_probe.py reports ladder verdicts on stdout but structural refusals
-            # (sys.exit(msg)) on stderr; surface both, or the missing-sample name is lost
-            msg = "\n".join(x for x in (out.stdout.strip(), out.stderr.strip()) if x)
-            print(f"[{side}] " + msg)
-            if out.returncode != 0:
-                rc = 1
+    for side in ("schematic", "extracted"):
+        rep, err = leg_report(r, bench, side, vdd)
+        if rep is None:
+            print(f"check_pex_probe: {bench}: {err}")
+            rc = 1
+            continue
+        # a structural refusal (a requested sample missing, ...) is reported like a ladder
+        # verdict, side-labelled, or the missing-sample name is lost (#227)
+        try:
+            ok, msg = check_probe.check(bench, rep, requested)
+        except check_probe.Refusal as e:
+            ok, msg = False, str(e)
+        print(f"[{side}] " + msg)
+        if not ok:
+            rc = 1
     return rc
 
 
