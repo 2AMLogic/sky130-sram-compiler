@@ -54,29 +54,4 @@ JSON
 req "$REF" | klt lvs - --format json > "$O/ref.lvs.json" 2> "$O/ref.err" || true
 req "$O/ref_bad.spice" | klt lvs - --format json > "$O/ref_bad.lvs.json" 2> "$O/ref_bad.err" || true
 [ -z "$report" ] || cp "$O/ref.lvs.json" "$report"
-python3 -I - "$O" <<'PY'
-import json, sys
-o = sys.argv[1]
-res = {}
-for k, want in (("ref", "match"), ("ref_bad", "mismatch")):
-    try:
-        d = json.load(open(f"{o}/{k}.lvs.json"))
-    except Exception as e:  # klt wrote no report: show why
-        print(f"{k:8s} NO REPORT ({e}); see {o}/{k}.err")
-        res[k] = None
-        continue
-    c = d.get("counts", {})
-    print(f"{k:8s} engine={d.get('engine')} status={d.get('status')} (expected {want})",
-          {n: (c[n]["layout"], c[n]["reference"], c[n]["matched"]) for n in c},
-          dict(d.get("category_counts", {})))
-    pc, bv = d.get("power_connectivity", {}), d.get("body_verification", {})
-    print(f"{'':8s} power_connectivity={pc.get('status')} body_verification={bv.get('status')}")
-    res[k] = d
-ref, bad = res.get("ref"), res.get("ref_bad")
-if ref is None or ref.get("status") != "match":
-    sys.exit(3)
-if ref["power_connectivity"]["status"] == "mismatch" or ref["body_verification"]["status"] != "verified":
-    sys.exit(4)
-if bad is None or bad.get("status") != "mismatch":
-    sys.exit(5)
-PY
+python3 -I "$repo/design/lvs_report.py" macro "$O"

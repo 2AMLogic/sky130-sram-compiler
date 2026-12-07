@@ -24,6 +24,7 @@ G=$(realpath "${1:?layout.gds}"); O=${2:?outdir}
 command -v klt >/dev/null || { echo "run_lvs.sh: TOOL_MISSING: klt not on PATH" >&2; exit 1; }
 mkdir -p "$O"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(cd "$here/../../.." && pwd)"
 python3 -I "$here/make_ref.py" "$here/../sizing.json" "$here/../netlist/bitcell_6t.spice" "$O"
 for k in ref ref_bad; do
   cat > "$O/$k.request.json" <<JSON
@@ -34,25 +35,4 @@ for k in ref ref_bad; do
 JSON
   klt lvs "$O/$k.request.json" --format json > "$O/$k.lvs.json" 2>"$O/$k.err" || true
 done
-python3 -I - "$O" <<'PY'
-import json, sys
-o = sys.argv[1]
-res = {}
-for k, want in (("ref", "match"), ("ref_bad", "mismatch")):
-    try:
-        d = json.load(open(f"{o}/{k}.lvs.json"))
-    except Exception as e:  # klt wrote no report: show why
-        print(f"{k:8s} NO REPORT ({e}); see {o}/{k}.err")
-        res[k] = None
-        continue
-    c = d.get("counts", {})
-    print(f"{k:8s} status={d.get('status')} (expected {want})",
-          {n: (c[n]["layout"], c[n]["reference"], c[n]["matched"]) for n in c},
-          dict(d.get("category_counts", {})))
-    res[k] = d
-ref, bad = res.get("ref"), res.get("ref_bad")
-if ref is None or ref.get("status") != "match":
-    sys.exit(3)
-if bad is None or bad.get("status") != "mismatch":
-    sys.exit(5)
-PY
+python3 -I "$repo/design/lvs_report.py" bitcell "$O"

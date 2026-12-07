@@ -8,7 +8,7 @@
   "evidence": {
     "1.analog": {
       "file": "design/compiler/evidence/item1.json",
-      "content_hash": "sha256:5132056f3dfeb48f954ceb19ce76a5bf79d891e993e856f6ac25df5ab6c535c1"
+      "content_hash": "sha256:1652a35eaf1d617a7bb2ee2e4c7cdd277f15162ffcf36ebc29dc03224272dfcf"
     },
     "1.digital": {
       "file": "evidence/item1-digital.json",
@@ -16,7 +16,7 @@
     },
     "10": {
       "file": "manifests/sky130-sram-compiler.item10.attest.json",
-      "content_hash": "sha256:e2eccf17964b10c94bacc057e20fa12040f794a11ccb03981c0909fbf57c384e"
+      "content_hash": "sha256:8287ebca7f33e941641564c0d02b7b074eca37ac55179b6f9c660183f32ee216"
     },
     "2.analog": {
       "file": "design/compiler/evidence/item2.json",

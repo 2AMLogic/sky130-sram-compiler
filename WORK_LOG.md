@@ -3,8 +3,89 @@
 Chronological record of merged pull requests and closed issues, newest first.
 Maintained by the Loom Guide role; entries are appended automatically.
 
+## Entries
+
+### 2026-12-06
+
+- **PR #301**: chore(loom): resync installed Loom to v0.20.95
+
+### 2026-12-05
+
+- **PR #300**: chore(loom): resync installed Loom to v0.20.92
+
+### 2026-12-04
+
+- **PR #299**: chore(loom): resync installed Loom to v0.20.87
+- **Issue #298** (closed): Route issue 29 to a Builder session with the batch-runner-submit profile
+- **PR #297**: chore(loom): resync installed Loom to v0.20.86
+- **PR #296**: chore(loom): resync installed Loom to v0.20.84
+
+### 2026-12-03
+
+- **Issue #291** (closed): Extract run_erc.sh inline Python heredocs into a single-pass ERC helper module
+- **PR #292**: fix: grade all ERC reports before writing evidence
+
+### 2026-12-02
+
+- **Issue #289** (closed): Extract run_snm_pex.sh report validator into snm_pex.py and share time -v parsing
+- **PR #290**: fix: validate SNM PEX reports before atomic gzip publication
+- **Issue #287** (closed): Deduplicate the three LVS report grading heredocs into a shared Python module
+- **PR #288**: refactor(lvs): share report summaries and verdicts across runners
+- **Issue #284** (closed): Reuse loaded reports and render before writing evidence in sim/bitcell/lib/make_record.py
+- **PR #286**: fix(sim): render bitcell margin records before archiving reports
+- **Issue #282** (closed): Share SPICE continuation handling so PEX metadata keeps every top-level pin
+- **PR #283**: fix(pex): join SPICE continuation lines in the extract-only validator via a shared reader
+- **Issue #280** (closed): Reuse loaded bench reports when building column record tables
+- **PR #281**: fix(sim): derive column record tables from the already loaded bench reports
+- **Issue #275** (closed): Extract validator and self-test out of design/macro/lvs/run_pex.sh into sibling Python modules
+- **PR #276**: refactor(pex): extract run_pex.sh validator and self-test into sibling Python modules
+- **Issue #272** (closed): make_controls_record.py: klt yield description uses first point's sample count when baseline counts are uneven
+- **PR #274**: fix(sim): state the per-point sample range in the controls record's klt yield description
+- **Issue #268** (closed): Remove October-run hardcoded prose, counts, paths, and redundant make_record import from make_controls_record.py
+- **PR #271**: fix(sim): derive controls record prose, counts and paths from the inputs
+- **Issue #269** (closed): make_controls_record.py: determinism Result line and Limits coverage line still state the October point counts and point sets
+- **Issue #265** (closed): Remove October-run hardcoded limits, incident prose, and base-report paths from make_write_mc_record.py
+- **PR #266**: fix(sim): derive write-MC record limits and comparison prose from the inputs
+
+### 2026-12-01
+
+- **Issue #260** (closed): Remove the hardcoded 'no write MC / no negative control / no klt yield' limits from make_record.py's emitted record
+- **PR #262**: fix(sim): derive bitcell margin record limits from the run, not the October run
+- **Issue #259** (closed): Remove the four placeholder npm scripts from package.json: npm test / npm run lint exit 0 having run nothing
+- **PR #261**: chore: drop the placeholder npm scripts that exit 0 having run nothing
+- **Issue #256** (closed): design/sky130_pdk.py docstring importer list omits design/compiler/layout_cells.py
+- **PR #258**: docs(pdk): drop stale importer list from sky130_pdk docstring; re-attest item 1
+
+### 2026-11-30
+
+- **Issue #254** (closed): Extract leaf-cell layout generators from gen_layout.py into design/compiler/layout_cells.py
+- **PR #255**: refactor: extract leaf-cell layout generators into layout_cells.py
+- **Issue #250** (closed): sim/column/README.md lib/ table omits snm_pex.py and test_snm_pex.py
+- **PR #253**: docs(column): list snm_pex.py and test_snm_pex.py in the lib/ table row; re-attest item 9
+- **Issue #242** (closed): Remove the hardcoded success claim from write-trip Monte Carlo conclusions
+- **PR #243**: fix: report observed no-flips in write-trip Monte Carlo conclusions
+- **Issue #246** (closed): gen_layout.py: a value-taking flag given last raises IndexError (exit 1) instead of the usage message (exit 2)
+- **PR #249**: fix: exit 2 with usage when a gen_layout.py flag is given last
+- **PR #251**: chore: resync installed Loom surfaces
+
+### 2026-11-28
+
+- **Issue #245** (closed): Extract the extracted-DUT SNM measurement harness out of make_column_tb.py into sim/column/lib/snm_pex.py
+- **PR #248**: refactor(sim): split the extracted-DUT SNM harness into snm_pex.py
+- **Issue #244** (closed): Deduplicate build_bench_slice and CLI output handling in gen_layout.py
+- **PR #247**: refactor: route build_bench_slice and main() through build()'s helpers
+
 ### 2026-11-24
 
+- **PR #237**: docs(sim): add provenance record for SNM PEX col_*_snm probe column
+- **PR #233**: docs(column): disclose word-line wire truncation in PEX record and README
+- **Issue #236** (closed): SNM PEX record: cite provenance for the 'Committed col_*_snm probe (pre-layout)' column
+- **Issue #232** (closed): Name the word-line wire truncation in the column-slice PEX record's Scope section
+- **PR #231**: feat(sim): add extracted-DUT SNM measurement path and provisional PEX comparison record
+- **Issue #210** (closed): Measure provisional hold and read SNM on the extracted half-cell fixture
+- **Issue #207** (closed): T1 item 7 (post-layout, analog): prove the klt pex route on the bitcell and 256x32 macro, with a provisional one-corner delta on the column benches
+- **PR #225**: feat: provisional read/write PEX deltas on an LVS-matched column slice
+- **Issue #209** (closed): Measure provisional read and write deltas on an LVS-matched column slice
 - **PR #229**: feat: add decoupled half-cell column top for DC SNM fixture
 - **Issue #228** (closed): Dedicated half-cell column top for the DC SNM fixture, DRC/LVS clean
 - **PR #220**: fix(pex): probe launched klt and surface validator summary

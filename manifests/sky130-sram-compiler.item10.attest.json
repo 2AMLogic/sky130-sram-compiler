@@ -3,21 +3,21 @@
   "kind": "generic",
   "status": "pass",
   "t1_item": 10,
-  "summary": "T1 item 10 (Repo hygiene): 25/25 attestation checks passed (klt signoff --attest)",
+  "summary": "T1 item 10 (Repo hygiene): 28/28 attestation checks passed (klt signoff --attest)",
   "source": "manifests/hygiene-inventory.json",
   "attestation": {
     "producer": "klt signoff --attest",
     "inventory_schema_version": 1,
     "hash_algorithm": "sha256-raw-bytes",
-    "check_count": 25,
-    "passed_count": 25,
+    "check_count": 28,
+    "passed_count": 28,
     "checks": [
       {
         "check": "present",
         "role": "hygiene",
         "path": ".github/workflows/hygiene.yml",
         "passed": true,
-        "content_hash": "sha256:e3388258050376311c8009c95760162ebbe0800f844d30010bc128ec08363788"
+        "content_hash": "sha256:c9eb484d2d1f7effc11a421c5e69c0ea4fa22eeb8f8bb0ecc2c95c01897c69de"
       },
       {
         "check": "present",
@@ -38,7 +38,7 @@
         "role": "hygiene",
         "path": "README.md",
         "passed": true,
-        "content_hash": "sha256:be9301e7732354e650ae5ded595df24fec7d321274bd85777bdf983f924abe68"
+        "content_hash": "sha256:64a7c6e55c8046f246a43a4d27b01b01fddf6785781771e2e1868322e0605b94"
       },
       {
         "check": "present",
@@ -311,11 +311,50 @@
         "cwd": ".",
         "exit_status": 0,
         "passed": true
+      },
+      {
+        "check": "command",
+        "role": "audit",
+        "name": "lvs-report",
+        "argv": [
+          "python3",
+          "-I",
+          "design/test_lvs_report.py"
+        ],
+        "cwd": ".",
+        "exit_status": 0,
+        "passed": true
+      },
+      {
+        "check": "command",
+        "role": "audit",
+        "name": "snm-pex-dut",
+        "argv": [
+          "python3",
+          "-I",
+          "sim/column/lib/test_snm_pex.py"
+        ],
+        "cwd": ".",
+        "exit_status": 0,
+        "passed": true
+      },
+      {
+        "check": "command",
+        "role": "audit",
+        "name": "pex-exit-gate",
+        "argv": [
+          "python3",
+          "-I",
+          "design/macro/lvs/test_run_pex.py"
+        ],
+        "cwd": ".",
+        "exit_status": 0,
+        "passed": true
       }
     ]
   },
   "provenance": {
-    "klt_version": "0.9.0",
+    "klt_version": "0.8.0",
     "klayout_version": null,
     "pdk": null,
     "deck": null,
@@ -324,7 +363,7 @@
         "path": "manifests/hygiene-inventory.json",
         "scope": "repo"
       },
-      "content_hash": "sha256:e2eccf17964b10c94bacc057e20fa12040f794a11ccb03981c0909fbf57c384e"
+      "content_hash": "sha256:8287ebca7f33e941641564c0d02b7b074eca37ac55179b6f9c660183f32ee216"
     }
   }
 }

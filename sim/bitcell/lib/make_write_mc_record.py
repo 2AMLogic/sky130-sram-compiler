@@ -59,6 +59,19 @@ def stats(corners):
     return pts, fail, units
 
 
+def display_path(p):
+    """A report path as the record names it: repo-relative inside the repo, else the path as given."""
+    try:
+        return str(pathlib.Path(p).resolve().relative_to(repo.resolve()))
+    except ValueError:
+        return str(p)
+
+
+def sampling_error(n):
+    """Relative sampling error (in %) of a sigma estimated from n samples, about 1/sqrt(2(n-1)); None below n = 2."""
+    return 100 / math.sqrt(2 * (n - 1)) if n >= 2 else None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--id", required=True)
@@ -74,23 +87,31 @@ def main():
     # before any artifact lands, not after earlier .json.gz files are already on disk.
     git = git_short_sha(repo)
     sizing = json.load(open(repo / "design/bitcell/sizing.json"))
+    if not merge(reps):
+        # Zero merged corners would pick the complete-input conclusion and Limits text for a record
+        # with no Results rows ("0 of 0 valid samples failed to flip"): refuse before any artifact lands.
+        raise ValueError(f"no corners in any input report ({', '.join(a.report)}); refusing to write an empty record")
     ev = pathlib.Path(a.evidence)
     ev.mkdir(parents=True, exist_ok=True)
     for i, r in enumerate(reps[1:], 1):  # the base report is already committed; only the new ones are stored
         save_gz_json(ev / f"mc_write_trip.report{i}.json.gz", r)
 
-    inputs = ", ".join(["`sim/bitcell/corners/20261018-write-mc/mc_write_trip.report.json.gz` (base)"]
+    inputs = ", ".join([f"`{display_path(a.report[0])}` (base)"]
                        + [f"`sim/bitcell/corners/{ev.name}/mc_write_trip.report{i}.json.gz`" for i in range(1, len(reps))])
     pts, fail, units = stats(merge(reps))
     bpts, bfail, _ = stats(reps[0]["corners"])
 
     rows, notes = [], []
-    for k in sorted(set(pts) | set(fail), key=lambda t: (t[0], t[1], t[2])):
+    total_valid = total_noflip = 0
+    covered = sorted(set(pts) | set(fail), key=lambda t: (t[0], t[1], t[2]))
+    for k in covered:
         proc, vdd, temp = k
         step = vdd / (LADDER - 1)
         v = pts.get(k, [])
         n = len(v)
         noflip = sum(1 for s, _ in v if s < 0)
+        total_valid += n
+        total_noflip += noflip
         nonmono = sum(1 for _, m in v if not m)
         if n - noflip < 2:
             rows.append(f"| {proc} | {vdd:.2f} | {temp} | {n + fail.get(k, 0)} | {n} | {noflip} | {nonmono} | - | - | - | - | - | - |")
@@ -165,42 +186,54 @@ def main():
          "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"] + rows + [""]
     if notes:
         L += ["Notes:"] + [f"- {n}" for n in notes] + [""]
-    tot = sum(len(v) for v in pts.values()) + sum(fail.values())
+    tot = total_valid + sum(fail.values())
     short = sorted(k for k in units if len(pts.get(k, [])) < (mc.get("n") or 0))
     if cmp_lines:
         later = {c["corner_id"]: write_ladder(c) for c in reps[-1]["corners"]}
         bv = [(c["corner_id"], write_ladder(c)) for c in reps[0]["corners"] if write_ladder(c)]
         nb, ns = len(bv), sum(1 for i, w in bv if later.get(i) == w)
     if not short:
-        nof = sum(1 for v in pts.values() for s_, _ in v if s_ < 0)
-        zmin = min((statistics.mean([max(s_, 0) for s_, _ in v]) * (k[1] / (LADDER - 1))) / (statistics.stdev([max(s_, 0) * (k[1] / (LADDER - 1)) for s_, _ in v]) or 1e-9) for k, v in pts.items())
         L += ["## Conclusion", "",
-              f"No sample failed to flip ({nof} no-flip over {sum(len(v) for v in pts.values())} valid samples), and the lowest lower-bound sigmas-to-failure over the 8 points is {zmin:.1f}. "
-              "No mismatch-driven write failure is observed at these points at n = 60 (the smallest margin, fs / 1.62 V / 125 C, is 6.9 sigma on the lower-bound estimate); the sizing in `design/bitcell/sizing.json` (access / pull-up ratio) is unchanged and no lever is named. "
-              "This is not a graded yield claim: the determinism control, negative control and `klt yield` report are out of this record (below).", ""]
+              f"{total_noflip} of {total_valid} valid samples failed to flip. "
+              "This record lacks the determinism control, negative control and `klt yield` report required for a graded yield claim.", ""]
     if cmp_lines:
-        L += (["## Compared with 2026-10-18-write-mc.md", "",
-              "Base report: `sim/bitcell/corners/20261018-write-mc/mc_write_trip.report.json.gz` (the partial first look). "
+        bmc = reps[0]["environment"].get("monte_carlo", {})
+        seed_note = (f"The request and seed {mc.get('seed')} are unchanged, so a re-run index is the same mismatch draw."
+                     if bmc.get("seed") == mc.get("seed") else
+                     f"The base report used seed {bmc.get('seed')} and the later report seed {mc.get('seed')}, so a re-run index is not "
+                     "the same mismatch draw.")
+        L += (["## Compared with base report", "",
+              f"Base report: `{display_path(a.report[0])}`. "
               "Merge rule: samples are keyed by (point, sample index) = `corner_id`; the valid ladders of the base report are kept, "
-              "units re-run in the later report fill only the indices that had none, and no index is counted twice. The request and "
-              "seed 20261018 are unchanged, so a re-run index is the same mismatch draw.", ""]
+              "units re-run in the later report fill only the indices that had none, and no index is counted twice. "
+              + seed_note, ""]
               + [f"Determinism of the draw: of the {nb} indices valid in the base report, {ns} reproduce the identical ladder in the later report.", ""]
               + cmp_lines + [""])
+    procs = " / ".join(sorted({k[0] for k in covered}))
+    vdds = " / ".join(f"{v:.2f}" for v in sorted({k[1] for k in covered}))
+    temps = " / ".join(str(t) for t in sorted({k[2] for k in covered}))
+    n_min = min((len(pts.get(k, [])) for k in covered), default=0)
+    err = sampling_error(n_min)
+    # Rule of three: zero no-flips in n samples bounds the failure rate from above only (p < 3/n at 95 % confidence).
+    # Stated only while the count is zero and 3/n < 1 (n > 3); below that 3/n >= 1 is not a useful probability bound,
+    # and when no-flips are observed the Conclusion and the no-flip column carry the observed rate.
+    rule = ""
+    if total_noflip == 0 and n_min > 3:
+        rule = (" A zero no-flip count bounds the empirical failure rate only from above (rule of three: at 95 % confidence "
+                + (f"p < {3 / n_min:.2f} per point at n = {n_min})." if not short
+                   else f"p < 3/n valid per point; {3 / n_min:.2f} at the smallest n valid, {n_min})."))
     L += ["## Limits of this record", "",
-          f"- {tot} units over {len(set(pts) | set(fail))} points; fs and sf `_mm` sections at 1.62 / 1.98 V and -40 / 125 C only, not the 45-corner set. "
-          "tt/ff/ss and 1.80 V were not run; no pooled estimate across points.",
-          *([f"- {mc.get('n')} samples were requested per point; **units lost to fleet errors (not to the design) are listed in the table** "
-          "(`lost_shard`: `BATCH_MAX_CONCURRENT_INSTANCES=8` exceeded / no capacity in any pool when the 96 jobs launched together). "
-          "The n valid column is therefore the sample size per point, far below the requested 60 and gf180-sram's N = 200. "
-          "Sigma has relative sampling error about 1/sqrt(2(n-1)) (e.g. 16 % at n = 20, 35 % at n = 5), and a zero no-flip count bounds the empirical failure rate only from above "
-          "(rule of three: at 95 % confidence p < 3/n per point, i.e. > 10 % at n = 25). Treat the table as a partial first look, not as the graded margin."]
+          f"- {tot} units over {len(covered)} points ({procs} at {vdds} V and {temps} C); no pooled estimate across points.",
+          *([f"- {mc.get('n')} samples were requested per point; fewer valid ladders landed at {len(short)} of {len(covered)} points. "
+             "**Units lost to run errors (not to the design) are listed in the table**; the n valid column, not the request, is the "
+             "sample size per point (gf180-sram's recipe asks N = 200). "
+             f"Sigma has relative sampling error about 1/sqrt(2(n-1)){f' = {err:.0f} % at the smallest n valid, {n_min}' if err else ''}."
+             + rule]
             if short else
-            [f"- n = {mc.get('n')} valid samples at every point (gf180-sram's recipe asks N = 200; n = {mc.get('n')} was chosen because the lowest "
-             "sigmas-to-failure in the partial table were 8.5 to 12.3, which settles whether a mismatch write failure is plausible, at 3.3x fewer units on a fleet at its concurrency cap). "
-             f"Sigma has relative sampling error about 1/sqrt(2(n-1)) = {100 / math.sqrt(2 * ((mc.get('n') or 2) - 1)):.0f} %, and a zero no-flip count bounds the empirical failure rate only from above "
-             f"(rule of three: at 95 % confidence p < {3 / (mc.get('n') or 1):.2f} per point)."]),
-          "- No determinism control (mismatch off reproducing the deterministic corner) and no negative control (known-bad mismatch scale) were run, and no `klt yield` report "
-          "was produced, so gf180-sram's full statistical-evidence recipe is not met. The deterministic 45-corner table is the consistency reference.",
+            [f"- n = {mc.get('n')} valid samples at every point (gf180-sram's recipe asks N = 200). "
+             f"Sigma has relative sampling error about 1/sqrt(2(n-1)){f' = {err:.0f} %' if err else ''}." + rule]),
+          "- This record covers write-trip Monte Carlo only; this generator runs no determinism or negative control and produces no "
+          "`klt yield` report: those are separate records. The deterministic 45-corner table is the consistency reference.",
           "- Fixed 2 ns write pulse, a single write-pulse width; the trip voltage is not a write-time margin. No layout parasitics (no PEX).",
           "- The fleet image PDK is open_pdks c6d73a3; `options.stage_model_inputs` ships the repo-pinned models (worker `pdk.models_staged` in the report).",
           ""]

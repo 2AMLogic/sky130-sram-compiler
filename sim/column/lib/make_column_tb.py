@@ -405,6 +405,13 @@ def snm_tb(mode, pair):
     return "\n".join(L) + "\n"
 
 
+# ------------------------------------------------------------------ SNM sweep
+SNM_SWEEP = {"kind": "dc", "args": "VNRM 0 1 0.005"}
+SNM_TIMEOUT_S = 300
+SNM_TRIP = [{"name": "vtrip", "spice": ".meas dc vtrip when v(out)=0.9 fall=1", "unit": "V"}]
+SNM_SAVE = {"save_vectors": ["v(in)", "v(out)"]}
+
+
 # ------------------------------------------------------------------ requests
 base_req = functools.partial(tb_common.base_req, timeout_s=900)
 
@@ -419,14 +426,20 @@ def probe_of(req):
     return r
 
 
+TRANSIENT = ("col_read0", "col_read1", "col_write0", "col_write1", "col_write0_nowen")
+
+
+def transient_tb(name, **kw):
+    """(body, meas, tmax) of transient bench `name` (TRANSIENT); `kw` (dut, pex) as in read_tb()."""
+    if name.startswith("col_read"):
+        return read_tb(int(name[-1]), **kw)
+    if name == "col_write0_nowen":
+        return write_tb(0, wen=False, **kw)
+    return write_tb(int(name[-1]), **kw)
+
+
 def build():
-    benches = {}
-    for d in (0, 1):
-        body, meas, tmax = read_tb(d)
-        benches[f"col_read{d}"] = (body, meas, tmax)
-    for bit in (0, 1):
-        benches[f"col_write{bit}"] = write_tb(bit)[0:3]
-    benches["col_write0_nowen"] = write_tb(0, wen=False)[0:3]
+    benches = {name: transient_tb(name) for name in TRANSIENT}
     save = {"col_read0": ["v(wl0)", "v(sae)", "v(dout)", "v(sbl)", "v(sblb)", "v(xc0_0.q)", "v(xc0_0.qb)"]}
     save["col_read1"] = save["col_read0"]
     for name, (body, meas, tmax) in benches.items():
@@ -443,16 +456,16 @@ def build():
         "process": ["tt", "fs", "sf"], "supply_v": {"vvdd": [1.62, 1.98]}, "temperature_c": [-40, 125]}
     files["requests/col_write0_nowen.probe.request.json"] = probe_of(files["requests/col_write0_nowen.request.json"])
     # SNM
-    sweep = {"kind": "dc", "args": "VNRM 0 1 0.005"}
-    keep = {"save_vectors": ["v(in)", "v(out)"]}
+    sweep = SNM_SWEEP
+    keep = SNM_SAVE
     keep2 = {"save_vectors": ["v(in)", "v(outa)", "v(outb)"]}
-    trip = [{"name": "vtrip", "spice": ".meas dc vtrip when v(out)=0.9 fall=1", "unit": "V"}]
+    trip = SNM_TRIP
     for mode in ("read", "hold"):
         files[f"tb/col_{mode}_snm.sp"] = snm_tb(mode, False)
         files[f"tb/col_mc_{mode}_snm.sp"] = snm_tb(mode, True)
         files[f"tb/col_mc_{mode}_snm_neg.sp"] = with_params(snm_tb(mode, True), mm_scale_params(NEG_SCALE))
         r = base_req(f"col_{mode}_snm.sp", sweep, trip, keep)
-        r["options"]["timeout_s"] = 300
+        r["options"]["timeout_s"] = SNM_TIMEOUT_S
         r["batch"] = batch_block(r, 5400)
         files[f"requests/col_{mode}_snm.request.json"] = r
         files[f"requests/col_{mode}_snm.probe.request.json"] = probe_of(files[f"requests/col_{mode}_snm.request.json"])
@@ -460,12 +473,12 @@ def build():
         mc_axes = dict(process=["tt_mm", "sf_mm", "fs_mm"], vdds=[1.62, 1.98], temps=[125])
         mc = {"n": MC_N, "seed": MC_SEED, "vary": "mismatch", "k_sigma": 3}
         r = base_req(f"col_mc_{mode}_snm.sp", {"kind": "dc", "args": "VNRM 0 1 0.01"}, mcm, keep2, mc=mc, **mc_axes)
-        r["options"]["timeout_s"] = 300
+        r["options"]["timeout_s"] = SNM_TIMEOUT_S
         r["batch"] = batch_block(r, 5400)
         files[f"requests/col_mc_{mode}_snm.request.json"] = r
         neg = {"n": NEG_N, "seed": NEG_SEED, "vary": "mismatch", "k_sigma": 3}
         r = base_req(f"col_mc_{mode}_snm_neg.sp", {"kind": "dc", "args": "VNRM 0 1 0.01"}, mcm, keep2, mc=neg, **mc_axes)
-        r["options"]["timeout_s"] = 300
+        r["options"]["timeout_s"] = SNM_TIMEOUT_S
         r["batch"] = batch_block(r, 5400)
         files[f"requests/col_mc_{mode}_snm_neg.request.json"] = r
     # PEX benches (#209): the same ladders, stimuli and controls, with the LVS-matched DUT
@@ -473,13 +486,8 @@ def build():
     # (single corner, local): the post-layout corner grids are future work.
     files[f"tb/pex/{SLICE_TOP}.spice"] = slice_dut()
     mapq = lambda s: functools.reduce(lambda a, kv: a.replace(*kv), QNODE_MAP, s)
-    for name in ("col_read0", "col_read1", "col_write0", "col_write1", "col_write0_nowen"):
-        if name.startswith("col_read"):
-            body, meas, tmax = read_tb(int(name[-1]), dut=slice_instance(), pex=True)
-        elif name == "col_write0_nowen":
-            body, meas, tmax = write_tb(0, wen=False, dut=slice_instance(), pex=True)
-        else:
-            body, meas, tmax = write_tb(int(name[-1]), dut=slice_instance(), pex=True)
+    for name in TRANSIENT:
+        body, meas, tmax = transient_tb(name, dut=slice_instance(), pex=True)
         files[f"tb/pex/{name}.sp"] = body
         keep = ({"save_vectors": [mapq(s) for s in save[name]]} if name in save
                 else {"waveforms": False, "keep_artifacts": False})
@@ -490,20 +498,21 @@ def build():
 
 
 def main():
+    argv = list(sys.argv[1:])
     build()
     base = root / "sim/column"
     bad = 0
     for rel, content in sorted(files.items()):
         text = content if isinstance(content, str) else json.dumps(content, indent=2) + "\n"
         p = base / rel
-        if "--check" in sys.argv:
+        if "--check" in argv:
             if not p.exists() or p.read_text() != text:
                 print(f"make_column_tb: DRIFT {rel}")
                 bad = 1
         else:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
-    if "--check" in sys.argv:
+    if "--check" in argv:
         print("make_column_tb: " + ("drift detected" if bad else f"{len(files)} generated files current"))
         sys.exit(bad)
     print(f"make_column_tb: wrote {len(files)} files under sim/column/")
