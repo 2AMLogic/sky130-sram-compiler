@@ -78,6 +78,12 @@ item 10).
 
 ## Regenerate
 
+When a PR changes a file hashed by a T1 attestation, the Doctor or Builder
+regenerates the envelope with `klt signoff --attest` in a separate commit on
+that PR. List the changed inventory members and the old and new envelope
+SHA-256 hashes in the PR description so the reviewer can verify the diff.
+See the [fleet attestation rule](https://github.com/2AMLogic/2am/issues/9390).
+
 ```console
 pip install klayout-tools==0.9.0        # or: uvx --from klayout-tools==0.9.0 klt ...
 klt signoff --manifest manifests/sky130-sram-compiler.json \
