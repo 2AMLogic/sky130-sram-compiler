@@ -1,10 +1,17 @@
 name: hygiene
 
-# PDK-free checks only: no PDK, ngspice, xschem or `klt sim` here. The
-# check/test steps below are the same commands manifests/hygiene-inventory.json
-# declares for T1 item 10, so the committed attestation
-# (manifests/sky130-sram-compiler.item10.attest.json) is re-run on every PR and
-# cannot go stale. The one exception is the pyflakes step: it is a lint kept
+# PDK-free checks only: no PDK, ngspice, xschem or `klt sim` here. The T1
+# item-10 check/test commands are declared once, in
+# manifests/hygiene-inventory.json, and run only by the last step:
+# `klt signoff --attest 10 --check` re-attests against the committed
+# envelope (manifests/sky130-sram-compiler.item10.attest.json) by re-launching
+# every command the inventory declares, so the suite runs once per PR and
+# cannot go stale. A failing check prints only
+# `[FAIL] audit <name>: <argv> (exit N)`; reproduce it locally from the
+# printed argv. To add, rename or retire a check, edit the inventory and
+# re-attest (manifests/README.md) -- never restate it as a step here (#304).
+#
+# The one exception is the pyflakes step: it is a lint kept
 # deliberately OUTSIDE the inventory (it pins a tool the attestation's
 # "needs only python3 and git" reproduce story does not provide), so a change
 # to it does not change the attested check set — but this workflow file itself
@@ -41,69 +48,6 @@ jobs:
         run: |
           pip install pyflakes==3.4.0
           python3 -m pyflakes $(git ls-files 'design/*.py' 'sim/*.py' 'verification/*.py' 'layout/*.py')
-
-      - name: JSON formats parse, Python sources compile
-        run: python3 -I verification/hygiene/check_formats.py
-
-      - name: Reproduce table covers every committed records/ directory
-        run: python3 -I verification/hygiene/check_reproduce_coverage.py
-
-      - name: Compiler generator tests
-        run: python3 -I design/compiler/test_compiler.py
-
-      - name: Schematics and 256x32 macro netlist match their generators
-        run: |
-          python3 -I design/compiler/gen_schematic.py --check
-          python3 -I design/bitcell/gen_schematic.py --check
-          python3 -I design/compiler/sram_compile.py 256 32 4 --check design/compiler/macro/sram_256x32_m4.spice
-
-      - name: Bitcell testbenches and klt sim requests match their generator
-        run: python3 -I sim/bitcell/lib/make_tb.py --check
-
-      - name: Bitcell write-trip ladder seam tests
-        run: python3 -I sim/bitcell/lib/test_record_common.py
-
-      - name: Compiler ERC spec tests
-        run: python3 -I design/compiler/test_erc_spec.py
-
-      - name: Compiler layout tests
-        run: python3 -I design/compiler/test_layout.py
-
-      - name: Bitcell layout matches its generator (byte-identical GDS)
-        run: python3 -I design/bitcell/gen_bitcell.py --check design/bitcell/bitcell_6t.gds
-
-      - name: Column testbenches and klt sim requests match their generator
-        run: python3 -I sim/column/lib/make_column_tb.py --check
-
-      - name: Column probe checker requires every requested sample
-        run: python3 -I sim/column/lib/test_check_probe.py
-
-      - name: --check gates actually bite (drift test)
-        run: python3 -I verification/hygiene/test_check_gates.py
-
-      - name: Reproduce-coverage gate actually bites (drift test)
-        run: python3 -I verification/hygiene/test_reproduce_coverage.py
-
-      - name: Format gate actually bites (drift test)
-        run: python3 -I verification/hygiene/test_check_formats.py
-
-      - name: Deck runners resolve the PDK variant DIR (regression test)
-        run: python3 -I verification/hygiene/test_pdk_resolution.py
-
-      - name: Graded DRC runner gates klt exits, writer validates before copying
-        run: python3 -I verification/hygiene/test_drc_exit_gate.py
-
-      - name: ERC runner gates klt exits, --write validates before copying
-        run: python3 -I verification/hygiene/test_erc_exit_gate.py
-
-      - name: LVS report summaries and exit codes
-        run: python3 -I design/test_lvs_report.py
-
-      - name: PEX extract-only wrapper gates klt exits, validator writes meta.json (PDK-free)
-        run: python3 -I design/macro/lvs/test_run_pex.py
-
-      - name: Extracted-DUT SNM measurement path tests (PDK-free)
-        run: python3 -I sim/column/lib/test_snm_pex.py
 
       - name: Item 10 attestation still reproduces
         run: |
