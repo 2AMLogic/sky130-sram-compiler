@@ -276,7 +276,7 @@
         "role": "testbench",
         "path": "sim/column/lib/check_pex_probe.py",
         "passed": true,
-        "content_hash": "sha256:29b0d0b0efa0251722f13939c2e411b323446177c881bbad37e430d3266e097c"
+        "content_hash": "sha256:2b8edfd55137b43832a83393eebf40521b075983a08e8e2d0a9ef0c2207280f1"
       },
       {
         "check": "present",
@@ -304,7 +304,7 @@
         "role": "testbench",
         "path": "sim/column/lib/test_check_probe.py",
         "passed": true,
-        "content_hash": "sha256:2e9c24d8fdde23d513b4ded2f741efefa2fcff36966555e776595cbd9d05665d"
+        "content_hash": "sha256:6fa349ace5a1f0dceff0b16dc015a1fa5b19d861b2ff3a63d062c1bb1e21f70a"
       },
       {
         "check": "present",
