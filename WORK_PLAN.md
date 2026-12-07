@@ -1,13 +1,16 @@
 # Work Plan
 
-Roadmap generated from the current GitHub label state by the Loom Guide role.
-The region between the markers is machine-generated and overwritten wholesale;
-do not edit it by hand.
+Backlog snapshot from current GitHub label state, maintained by the Loom Guide role.
+The [project roadmap](ROADMAP.md) records the project's direction.
+
+The generated region reflects the label state when the last update was prepared.
+Use its timestamp to compare the snapshot with live labels.
 
 <!-- guide:plan-body:start -->
+_Generated: 2026-12-07T01:03:01Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
-Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — only a human merge decision is missing.
+Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
 _None._
 
@@ -21,11 +24,18 @@ _None._
 
 `loom:important`; taken before unlabelled work.
 
+- **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9 *(held)*
 - **#40**: Follow-on from PR #39: sram_ctrl P&R timing closure (placeholder 10 ns clock, negative setup slack) *(held)*
 
 ## Ready
 
-Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues closed by an open `loom:pr` PR (listed under Approved).
+Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
+
+_None._
+
+## Issues with Open PRs (Not Dispatchable)
+
+`loom:issue` issues an open linked PR already holds — native admission would refuse them (`OPEN_PR`); listed with the PR and its stage, not counted above.
 
 _None._
 
@@ -34,6 +44,7 @@ _None._
 Issues currently being built (`loom:building`).
 
 - **#227**: check_pex_probe.py swallows check_probe.py's stderr, so a structural per-leg failure is unnamed
+- **#267**: Follow-on from PR #266: make_controls_record.py and short-path Conclusion still carry run-specific literals
 
 ## PRs Awaiting Review
 
@@ -43,7 +54,7 @@ _None._
 
 ## Approved (Awaiting Merge)
 
-PRs that passed review and are queued for Champion auto-merge (`loom:pr`).
+PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
 _None._
 
@@ -54,10 +65,11 @@ Issues carrying `loom:curated`.
 - **#8**: Write spec/sram-compiler.md, inheritance table and ratification request *(curated)* *(held)*
 - **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9 *(curated)* *(held)*
 - **#227**: check_pex_probe.py swallows check_probe.py's stderr, so a structural per-leg failure is unnamed *(curated)*
+- **#267**: Follow-on from PR #266: make_controls_record.py and short-path Conclusion still carry run-specific literals *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-_None._
+- **#273**: Split sim/bitcell/lib/test_record_common.py into focused sibling test modules *(hermit)* *(held)*
 
 ## Epics
 
@@ -69,12 +81,13 @@ _None._
 |------|-------|
 | Operator merge-risk holds | 0 |
 | Very important | 1 |
-| Important | 1 |
-| Ready (`loom:issue`, net of holds/building/merge-pending) | 0 |
-| In Progress (`loom:building`) | 1 |
+| Important | 2 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
+| In Progress (`loom:building`) | 2 |
+| Held, no other bucket | 2 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 3 |
-| Architect / Hermit proposals | 0 |
+| Curated | 4 |
+| Architect / Hermit proposals | 1 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
