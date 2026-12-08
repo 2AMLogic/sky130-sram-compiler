@@ -5,6 +5,22 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ## Entries
 
+### 2026-12-08
+
+- **PR #310**: chore(loom): resync installed Loom to v0.20.112
+
+### 2026-12-07
+
+- **PR #309**: chore(loom): resync installed Loom to v0.20.108
+- **PR #308**: chore(loom): resync installed Loom to v0.20.103
+- **PR #307**: refactor(column): validate each PEX leg in-process through check_probe.check()
+- **Issue #306** (closed): Call the shared column probe validator directly from the PEX checker
+- **PR #305**: ci: drop the restated item-10 check steps from hygiene.yml
+- **Issue #304** (closed): Drop the 22 restated check steps in hygiene.yml: the item-10 attest --check step already runs the inventory's commands
+- **PR #303**: chore(loom): resync installed Loom to v0.20.101
+- **PR #234**: fix: surface check_probe.py stderr in check_pex_probe.py per-leg lines
+- **Issue #227** (closed): check_pex_probe.py swallows check_probe.py's stderr, so a structural per-leg failure is unnamed
+
 ### 2026-12-06
 
 - **PR #301**: chore(loom): resync installed Loom to v0.20.95
