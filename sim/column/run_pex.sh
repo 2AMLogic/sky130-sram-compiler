@@ -27,7 +27,11 @@ LAYOUT=layout/sram_col_slice.gds
 TOP=sram_col_slice
 PINS=VDD,VSS,BL0,BLB0,BL1,BLB1,BL2,BLB2,BL3,BLB3,CS0,CS1,CS2,CS3,SBL,SBLB,DOUT,DIN,WEN,SAE,PCHB,WL0,WLIN0,WLO,Q00,QB00,Q01,Q02
 benches=("$@")
-[[ ${#benches[@]} -gt 0 ]] || benches=(col_read0 col_read1 col_write0 col_write1 col_write0_nowen)
+if (( $# == 0 )); then
+  defaults=$(python3 -I sim/column/lib/make_column_tb.py --list-probes pex) || exit 1
+  [[ -n "$defaults" ]] || { echo "run_pex.sh: no pex probes generated" >&2; exit 1; }
+  while IFS= read -r bench; do benches+=("$bench"); done <<< "$defaults"
+fi
 out="$repo/sim/build/column-pex"
 mkdir -p "$out"
 
