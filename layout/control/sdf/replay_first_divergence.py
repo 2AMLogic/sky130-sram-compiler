@@ -30,14 +30,26 @@ REPO = HERE.parents[2]
 DEFAULT_OUT = REPO / "sim/build/fv-sdf-first-divergence"
 
 
-def sdf_basename(report):
-    sdf = report.get("environment", {}).get("sdf")
+def sdf_basename(sdf):
     if not isinstance(sdf, dict):
         return None
     f = sdf.get("file")
     if isinstance(f, dict):
         f = f.get("path")
     return pathlib.Path(f).name if isinstance(f, str) and f else None
+
+
+def matches_annotation(sdf, expected_file, *, request=False):
+    if expected_file is None:
+        return sdf is None
+    return (
+        isinstance(sdf, dict)
+        and sdf_basename(sdf) == expected_file
+        and sdf.get("corner") == "typ"
+        and sdf.get("scope") == "dut"
+        and sdf.get("entries", "all" if request else None) == "all"
+        and (request or sdf.get("annotated") is True)
+    )
 
 
 def build_request(template_name, pdk_variant_dir, extra_env=None, sdf_override="keep"):
@@ -82,6 +94,32 @@ def first_event(events, signal, to_val=None):
     return None
 
 
+def check_rejection(name, rc, report, stderr, out_dir):
+    """Verify the injected fault stopped klt before it produced a test verdict."""
+    if report is not None:
+        return False, "klt produced a functional-verification report"
+    if rc != 1:
+        return False, f"expected klt exit 1, got {rc}"
+    try:
+        message = json.loads(stderr)["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        return False, stderr or "missing klt diagnostic"
+    if not isinstance(message, str):
+        return False, "missing klt error message"
+    if name == "missing_sdf_file":
+        return message == f"SDF file not found: {out_dir.parent / 'nonexistent.sdf'}", message
+    if name == "wrong_scope" and message.startswith("icarus build/elaboration failed:"):
+        # klt summarizes the build error. Icarus records the unbound scope in the log.
+        log = out_dir / "build_icarus.log"
+        if log.is_file():
+            for line in log.read_text(errors="replace").splitlines():
+                if "error: Unable to bind" in line and ".wrong_scope'" in line:
+                    return True, line
+    if name == "wrong_celltype":
+        return "SDF ERROR:" in message and "is not a other_block; it is a sram_ctrl" in message, message
+    return False, message
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT), help="Scratch output directory (default: %(default)s)")
@@ -108,17 +146,17 @@ def main():
 
     for label, tmpl, want_status, want_rc, want_sdf in runs:
         req = build_request(tmpl, pdk_dir)
+        if not matches_annotation(req.get("options", {}).get("sdf"), want_sdf, request=True):
+            errors.append(f"{label}: unexpected annotation in {tmpl} (expected SDF {want_sdf!r}, all entries when annotated)")
+            continue
         rc, report, stderr = run_klt(klt_cmd, req, req_dir / f"{label}.request.json", out_root / f"replay-{label}")
         if rc != want_rc or report is None or report.get("status") != want_status:
             errors.append(f"{label}: got rc={rc} status={report.get('status') if report else None} (want rc={want_rc} status={want_status}); stderr={stderr[:200]}")
             continue
-        got_sdf = sdf_basename(report)
-        if got_sdf != want_sdf:
-            errors.append(f"{label}: sdf file mismatch: got {got_sdf!r}, want {want_sdf!r}")
-        if want_sdf is not None and not report.get("environment", {}).get("sdf", {}).get("annotated"):
-            errors.append(f"{label}: expected environment.sdf.annotated == true")
-        if want_sdf is None and report.get("environment", {}).get("sdf") is not None:
-            errors.append(f"{label}: expected environment.sdf == null")
+        sdf = report.get("environment", {}).get("sdf")
+        if not matches_annotation(sdf, want_sdf):
+            errors.append(f"{label}: unexpected report annotation: {sdf!r}")
+            continue
         t0 = (report.get("tests") or [{}])[0]
         if label == "ss_n40C_1v28":
             msg = t0.get("error_message") or ""
@@ -130,17 +168,22 @@ def main():
             "sim_time_ns": t0.get("sim_time_ns"),
             "error_type": t0.get("error_type"),
             "error_first_line": (t0.get("error_message") or "").splitlines()[0] if t0.get("error_message") else None,
-            "sdf_file": got_sdf,
-            "sdf_corner": (report.get("environment", {}).get("sdf") or {}).get("corner"),
-            "sdf_scope": (report.get("environment", {}).get("sdf") or {}).get("scope"),
-            "sdf_annotated": (report.get("environment", {}).get("sdf") or {}).get("annotated"),
+            "sdf_file": sdf_basename(sdf),
+            "sdf_corner": (sdf or {}).get("corner"),
+            "sdf_scope": (sdf or {}).get("scope"),
+            "sdf_entries": (sdf or {}).get("entries"),
+            "sdf_annotated": (sdf or {}).get("annotated"),
         }
 
         trace_file = out_root / f"trace-{label}.json"
-        treq = build_request(tmpl, pdk_dir, extra_env={"SDF_TRACE_OUT": str(trace_file)})
-        trc, _, tstderr = run_klt(klt_cmd, treq, req_dir / f"trace-{label}.request.json", out_root / f"trace-{label}")
-        if trc != 0 or not trace_file.is_file():
+        req.setdefault("env", {})["SDF_TRACE_OUT"] = str(trace_file)
+        trc, trace_report, tstderr = run_klt(klt_cmd, req, req_dir / f"trace-{label}.request.json", out_root / f"trace-{label}")
+        if trc != 0 or not trace_report or not trace_file.is_file():
             errors.append(f"trace {label}: failed rc={trc} stderr={tstderr[:200]}")
+            continue
+        trace_sdf = trace_report.get("environment", {}).get("sdf")
+        if not matches_annotation(trace_sdf, want_sdf):
+            errors.append(f"trace {label}: unexpected report annotation: {trace_sdf!r}")
             continue
         tdata = json.loads(trace_file.read_text())
         evs = tdata["events"]
@@ -167,16 +210,14 @@ def main():
     ]
     for name, sdf_cfg in neg_cases:
         nreq = build_request("fv-sdf-ss.request.json.in", pdk_dir, sdf_override=sdf_cfg)
-        nrc, nrep, nerr = run_klt(klt_cmd, nreq, req_dir / f"neg-{name}.request.json", out_root / f"neg-{name}")
-        passed = nrc == 0 or (isinstance(nrep, dict) and nrep.get("status") == "pass")
-        err_msg = nerr.splitlines()[0] if nerr else ""
-        try:
-            err_msg = json.loads(nerr).get("error", {}).get("message", err_msg)
-        except ValueError:
-            pass
-        summary["negative_controls"][name] = {"rc": nrc, "rejected": not passed, "error": err_msg[:180]}
-        if passed:
-            errors.append(f"negative control {name} unexpectedly passed (rc={nrc})")
+        control_dir = out_root / f"neg-{name}"
+        if name == "wrong_scope":
+            (control_dir / "build_icarus.log").unlink(missing_ok=True)
+        nrc, nrep, nerr = run_klt(klt_cmd, nreq, req_dir / f"neg-{name}.request.json", control_dir)
+        rejected, diagnostic = check_rejection(name, nrc, nrep, nerr, control_dir)
+        summary["negative_controls"][name] = {"rc": nrc, "rejected": rejected, "error": diagnostic}
+        if not rejected:
+            errors.append(f"negative control {name}: expected annotation rejection (rc={nrc}): {diagnostic}")
 
     (out_root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     for label, info in summary["replays"].items():

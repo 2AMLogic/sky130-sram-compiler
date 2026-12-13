@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PDK-free regression tests for layout/control/sdf/run_functional_sdf.sh.
+"""PDK-free regression tests for the full SDF runner and first-divergence replay.
 
 Verifies that neither missing annotation nor mismatched SDF file, delay mode,
 or scope can produce a passing record or overwrite historical evidence, and
@@ -13,11 +13,14 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 SDF_DIR = REPO / "layout/control/sdf"
+sys.path.insert(0, str(SDF_DIR))  # -I drops the script directory
+import replay_first_divergence as replay
 
 TEMPLATES = (
     "fv-sdf-tt.request.json.in",
@@ -70,6 +73,8 @@ def sdf_file_field(name):
 
 
 def make_report(status, passed, failed, sdf):
+    if sdf is not None:
+        sdf.setdefault("entries", "all")
     return {
         "schema_version": 2,
         "engine": "icarus",
@@ -144,6 +149,14 @@ if req_name == ".fv-fv-sdf-ss.request.json":
         "scope": "dut",
         "annotated": True,
     }
+    if mode in ("interconnect_only", "unreported_entries"):
+        report = make_report("pass", 5, 0, sdf)
+        if mode == "interconnect_only":
+            sdf["entries"] = "interconnect"
+        else:
+            del sdf["entries"]
+        print(json.dumps(report))
+        sys.exit(0)
     print(json.dumps(make_report("fail", 1, 4, sdf)))
     sys.exit(3)
 
@@ -266,6 +279,30 @@ class FunctionalSdfGateTest(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assert_ss_sentinel_intact()
 
+    def test_incomplete_report_entries_preserve_output(self):
+        for mode in ("interconnect_only", "unreported_entries"):
+            with self.subTest(mode=mode):
+                res = self.run_script(mode)
+                self.assertNotEqual(res.returncode, 0)
+                self.assert_ss_sentinel_intact()
+
+    def test_template_entries_checked_before_klt(self):
+        tmpl = self.sdf_dir / "fv-sdf-ss.request.json.in"
+        data = json.loads(tmpl.read_text())
+        for entries in ("interconnect", None, False, "all"):
+            with self.subTest(entries=entries):
+                data["options"]["sdf"]["entries"] = entries
+                tmpl.write_text(json.dumps(data))
+                res = self.run_script()
+                invoked = self.klt_log.read_text().splitlines()
+                if entries == "all":
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertIn(".fv-fv-sdf-ss.request.json", invoked)
+                else:
+                    self.assertNotEqual(res.returncode, 0)
+                    self.assertNotIn(".fv-fv-sdf-ss.request.json", invoked)
+                    self.assert_ss_sentinel_intact()
+
     def test_mismatched_template_sdf_rejected_before_klt(self):
         tmpl = self.sdf_dir / "fv-sdf-ss.request.json.in"
         data = json.loads(tmpl.read_text())
@@ -331,6 +368,47 @@ class FunctionalSdfGateTest(unittest.TestCase):
         res = self.run_script("valid", extra_args=("--out-dir", ""))
         self.assertEqual(res.returncode, 2)
         self.assert_ss_sentinel_intact()
+
+
+class ReplayGateTest(unittest.TestCase):
+    def test_entries_default_only_on_requests(self):
+        filename = "sram_ctrl.ss_n40C_1v28.sdf"
+        sdf = {"file": filename, "scope": "dut", "corner": "typ", "annotated": True}
+        self.assertTrue(replay.matches_annotation(sdf, filename, request=True))
+        self.assertFalse(replay.matches_annotation(sdf, filename))
+        for entries in ("all", "interconnect", None):
+            for request in (False, True):
+                with self.subTest(entries=entries, request=request):
+                    self.assertEqual(
+                        replay.matches_annotation({**sdf, "entries": entries}, filename, request=request),
+                        entries == "all",
+                    )
+
+    def test_control_requires_its_own_diagnostic_and_no_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = pathlib.Path(tmp) / "control"
+            out_dir.mkdir()
+            log = out_dir / "build_icarus.log"
+            log.write_text("error: Unable to bind wire/reg/memory `dut.wrong_scope' in `klt_sdf_annotate'\n")
+            diagnostics = {
+                "missing_sdf_file": f"SDF file not found: {out_dir.parent / 'nonexistent.sdf'}",
+                "wrong_scope": "icarus build/elaboration failed: Command failed with return code: 2",
+                "wrong_celltype": "SDF ERROR: Module in dut is not a other_block; it is a sram_ctrl.",
+            }
+            for name, diagnostic in diagnostics.items():
+                stderr = json.dumps({"error": {"message": diagnostic}})
+                with self.subTest(name=name):
+                    self.assertTrue(replay.check_rejection(name, 1, None, stderr, out_dir)[0])
+                    for rc, status in ((3, "fail"), (0, "pass"), (1, "fail")):
+                        report = {"status": status, "test_count": 1}
+                        self.assertFalse(replay.check_rejection(name, rc, report, stderr, out_dir)[0])
+                    for other, message in diagnostics.items():
+                        if other != name:
+                            wrong_error = json.dumps({"error": {"message": message}})
+                            self.assertFalse(replay.check_rejection(name, 1, None, wrong_error, out_dir)[0])
+            log.write_text("error: Unable to bind an unrelated net\n")
+            stderr = json.dumps({"error": {"message": diagnostics["wrong_scope"]}})
+            self.assertFalse(replay.check_rejection("wrong_scope", 1, None, stderr, out_dir)[0])
 
 
 class CommittedTemplatesAndSdfTest(unittest.TestCase):

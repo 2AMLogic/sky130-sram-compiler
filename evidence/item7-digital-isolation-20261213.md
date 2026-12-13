@@ -145,3 +145,19 @@ Remaining failing cases in `fv-sdf-ss` (`ss_n40C_1v28`, 10 ns clock):
 | `random_mix_vs_model` | `we=1, addr=0x00, din=rng(20261027)` (`check_phases=False`) | `61.0` | line 67: `AssertionError: ready must be back after the REST phase` (`ready == 0`, wedged by `ph=0101`) |
 | `ce_ignored_while_busy` | `we=1, addr=0x05, din=0x12345678` (`check_phases=True`) | `31.0` | line 53: `AssertionError: ready must drop on acceptance` (`ready == 1`) |
 | `reset_mid_access` | `we=1, addr=0x03, din=0xA5A5A5A5` (`check_phases=True`) | `31.0` | line 53: `AssertionError: ready must drop on acceptance` (`ready == 1`) |
+
+### Review follow-up, 2026-12-13
+
+The full runner and the reduced replay (including its observation traces) now
+require all SDF entries. Omitting `options.sdf.entries` selects klt’s default
+of `all`. Each annotated report must explicitly record `environment.sdf.entries`
+as `all`. The PDK-free suite now passes 22 tests, including a passing
+interconnect-only report that the runner rejects while preserving the previous
+slow-corner evidence.
+
+The replay checks exit 1 and the diagnostic for each injected fault. For the
+wrong scope it also reads the Icarus build log to verify the unresolved
+`wrong_scope` reference. With a valid slow-corner SDF supplied to the missing-file
+control, klt executed the vector and exited 3. The replay recorded
+`rejected=False` and exited 1. The pinned full-bench rerun reproduced the counts
+above, and the reduced slow-corner vector again failed at 31 ns.

@@ -74,9 +74,12 @@ run() { # $1 = template stem, $2 = evidence output, $3 = annotated | control, $4
     [[ -n "$expected_sdf" && -f "$dir/$expected_sdf" ]] \
       || { echo "run_functional_sdf.sh: $1: expected SDF file missing ($dir/$expected_sdf)" >&2; exit 1; }
     jq -e --arg sdf "$expected_sdf" \
-      '.options.sdf.file == $sdf and (.options.sdf.corner | type == "string" and length > 0) and (.options.sdf.scope | type == "string" and length > 0)' \
+      '.options.sdf | .file == $sdf
+       and (.corner | type == "string" and length > 0)
+       and (.scope | type == "string" and length > 0)
+       and ((has("entries") | not) or .entries == "all")' \
       "$req" >/dev/null \
-      || { echo "run_functional_sdf.sh: $1: template options.sdf does not match expected SDF $expected_sdf" >&2; exit 1; }
+      || { echo "run_functional_sdf.sh: $1: template must request $expected_sdf with a corner, scope, and all entries" >&2; exit 1; }
     req_corner="$(jq -r '.options.sdf.corner' "$req")"
     req_scope="$(jq -r '.options.sdf.scope' "$req")"
   else
@@ -97,17 +100,18 @@ run() { # $1 = template stem, $2 = evidence output, $3 = annotated | control, $4
   fi
   # The annotation mode, SDF file, delay corner, and scope must match the
   # request before any report is written: a corner report is only valid if
-  # environment.sdf.annotated is true and names the expected SDF, corner, and
+  # environment.sdf.annotated is true with all entries and the expected SDF, corner, and
   # scope, and the zero-delay control only if environment.sdf is null. A
   # swapped or mis-templated request is rejected, never moved into evidence/.
   if [[ "$mode" == annotated ]]; then
     jq -e --arg sdf "$expected_sdf" --arg corner "$req_corner" --arg scope "$req_scope" '
       .environment.sdf.annotated == true
+      and .environment.sdf.entries == "all"
       and (((.environment.sdf.file | if type == "object" then .path else . end) // "") | split("/") | last) == $sdf
       and .environment.sdf.corner == $corner
       and .environment.sdf.scope == $scope
     ' "$out.tmp" >/dev/null \
-      || { echo "run_functional_sdf.sh: $1: annotation mismatch (expected annotated=true, file=$expected_sdf, corner=$req_corner, scope=$req_scope)" >&2; rm -f "$out.tmp"; exit 1; }
+      || { echo "run_functional_sdf.sh: $1: annotation mismatch (expected annotated=true, entries=all, file=$expected_sdf, corner=$req_corner, scope=$req_scope)" >&2; rm -f "$out.tmp"; exit 1; }
   else
     jq -e '.environment.sdf == null' "$out.tmp" >/dev/null \
       || { echo "run_functional_sdf.sh: $1: expected the zero-delay control (environment.sdf == null)" >&2; rm -f "$out.tmp"; exit 1; }
