@@ -28,6 +28,7 @@ Every probe runs on a throwaway copy; nothing inside the repository is written.
 
 import copy
 import json
+import os
 import pathlib
 import pprint
 import re
@@ -201,6 +202,59 @@ class OneTemplateFeedsTheRunner(unittest.TestCase):
             RUNNER_REPORT_AND_ROLE,
         )
 
+    def test_report_destinations_from_outside_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            caller = pathlib.Path(tmp)
+            checkout = caller / "checkout"
+            sdf = checkout / "layout/control/sdf"
+            sdf.mkdir(parents=True)
+            for path in (RUNNER, GENERATOR, SDF_DIR / fv.BASE_NAME):
+                shutil.copy(path, sdf)
+            (checkout / "sim").mkdir()
+            (checkout / "sim/env.sh").write_text(f"SKY130_VARIANT_DIR={PDK_DIR}\n")
+
+            # Exercise the real wrapper and its annotation checks without a simulator.
+            bin_dir = caller / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "iverilog").symlink_to(shutil.which("true"))
+            klt = bin_dir / "klt"
+            klt.write_text("""#!/bin/sh
+jq '{status: "pass", passed_count: 1, test_count: 1,
+     environment: {sdf: (.options.sdf | if . then {annotated: true} else null end)}}' "$2"
+""")
+            klt.chmod(0o755)
+            env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+            evidence = checkout / "evidence"
+            evidence.mkdir()
+            names = [name for name, _ in RUNNER_REPORT_AND_ROLE.values()]
+            for name in names:
+                (evidence / name).write_text("previous report\n")
+
+            def run(*args):
+                subprocess.run(
+                    [sdf / RUNNER.name, *args],
+                    cwd=caller,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=30,
+                )
+
+            run("--out-dir", "evidence")
+            for name in names:
+                self.assertEqual((evidence / name).read_text(), "previous report\n")
+                self.assertEqual(
+                    json.loads((caller / "evidence" / name).read_text())["status"],
+                    "pass",
+                )
+
+            run()
+            for name in names:
+                self.assertEqual(
+                    json.loads((evidence / name).read_text())["status"], "pass"
+                )
+
 
 class GeneratorRefusesAnnotatingBase(unittest.TestCase):
     def test_annotating_base_is_refused(self):
@@ -223,9 +277,9 @@ class Cli(unittest.TestCase):
     def write_base(self, text):
         (self.dir / fv.BASE_NAME).write_text(text)
 
-    def run_cli(self, *args):
+    def run_cli(self, *args, generator=None):
         return subprocess.run(
-            [sys.executable, "-I", str(self.dir / GENERATOR.name), *args],
+            [sys.executable, "-I", generator or self.dir / GENERATOR.name, *args],
             cwd=self.dir,
             capture_output=True,
             text=True,
@@ -241,12 +295,46 @@ class Cli(unittest.TestCase):
         )
 
     def test_writes_requested_file(self):
-        out = self.dir / "scratch/nested/fv-sdf-ss.request.json"
+        out = self.dir / "custom.json"
         result = self.run_cli(SS, "--pdk-dir", PDK_DIR, "--out", str(out))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             json.loads(out.read_text()), base_revision_request(SS, PDK_DIR)
         )
+
+    def test_relocated_request_resolves_all_inputs(self):
+        pdk = self.dir / "sky130A"
+        for source in BASE_REVISION_REQUEST["sources"]:
+            if source.startswith(PDK_TOKEN):
+                model = pathlib.Path(source.replace(PDK_TOKEN, str(pdk)))
+                model.parent.mkdir(parents=True, exist_ok=True)
+                model.touch()
+        for case in BASE_REVISION_REQUESTS:
+            with self.subTest(case=case):
+                out = self.dir / "scratch/nested" / f"{case}.json"
+                result = self.run_cli(
+                    case, "--pdk-dir", pdk.name, "--out", out, generator=GENERATOR
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                request = json.loads(out.read_text())
+                original = base_revision_request(case, str(pdk))
+                self.assertEqual(len(request["sources"]), len(original["sources"]))
+                for path, expected in zip(request["sources"], original["sources"]):
+                    self.assertTrue((out.parent / path).samefile(SDF_DIR / expected))
+                bench = request["testbench"]
+                module = out.parent / bench["search_path"] / (bench["module"] + ".py")
+                self.assertTrue(
+                    module.samefile(REPO / "rtl/tb/cocotb/test_sram_ctrl.py")
+                )
+                if case == CONTROL:
+                    self.assertNotIn("sdf", request["options"])
+                else:
+                    sdf = request["options"]["sdf"]["file"]
+                    self.assertTrue(
+                        (out.parent / sdf).samefile(
+                            SDF_DIR / BASE_REVISION_SDF[case]["file"]
+                        )
+                    )
 
     def test_default_output_sits_beside_the_base(self):
         result = self.run_cli(TT, "--pdk-dir", PDK_DIR)

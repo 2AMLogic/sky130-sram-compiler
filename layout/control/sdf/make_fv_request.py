@@ -8,7 +8,8 @@ Usage: python3 -I layout/control/sdf/make_fv_request.py CASE [--pdk-dir DIR] [--
               placeholder (klt functional-verification has no --pdk flag)
   --out       request file to write. Default .fv-CASE.request.json beside the
               base (gitignored), where the request's own relative paths (netlist,
-              SDF, bench) resolve as committed; `-` prints the JSON to stdout.
+              SDF, bench) resolve as committed. Requests written elsewhere use
+              absolute input paths. `-` prints the template-relative JSON to stdout.
 
 fv.request.json.in is the whole request minus `options.sdf`: the routed netlist,
 the sky130_fd_sc_hd models, the cocotb bench and the SRAM geometry and seeds
@@ -83,6 +84,20 @@ def render(request):
     return json.dumps(request, indent=2) + "\n"
 
 
+def anchor_inputs(request):
+    """Keep inputs bound to the template when writing a request elsewhere."""
+
+    def absolute(path):
+        return str((HERE / path).resolve())
+
+    request["sources"] = [absolute(path) for path in request["sources"]]
+    bench = request["testbench"]
+    bench["search_path"] = absolute(bench["search_path"])
+    if "sdf" in request["options"]:
+        sdf = request["options"]["sdf"]
+        sdf["file"] = absolute(sdf["file"])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="make_fv_request.py",
@@ -96,8 +111,8 @@ def main(argv=None):
     parser.add_argument(
         "--out",
         metavar="FILE",
-        help="request file to write (default .fv-CASE.request.json "
-        "beside the base; - for stdout)",
+        help="request file to write (default .fv-CASE.request.json beside the base). "
+        "Files written elsewhere use absolute input paths. Use - for stdout.",
     )
     args = parser.parse_args(argv)
     out = (
@@ -112,15 +127,21 @@ def main(argv=None):
             f"writing {out} needs --pdk-dir: the request must not keep {PDK_TOKEN}"
         )
     try:
-        request = build_request(args.case, args.pdk_dir)
+        pdk_dir = args.pdk_dir
+        if out != "-" and pdk_dir:
+            pdk_dir = str(pathlib.Path(pdk_dir).absolute())
+        request = build_request(args.case, pdk_dir)
     except (OSError, ValueError) as error:
         print(f"make_fv_request.py: {error}", file=sys.stderr)
         return 1
     if out == "-":
         sys.stdout.write(render(request))
     else:
-        pathlib.Path(out).parent.mkdir(parents=True, exist_ok=True)
-        pathlib.Path(out).write_text(render(request))
+        path = pathlib.Path(out)
+        if path.parent.absolute() != HERE:
+            anchor_inputs(request)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(render(request))
         print(f"make_fv_request.py: {args.case} -> {out}")
     return 0
 

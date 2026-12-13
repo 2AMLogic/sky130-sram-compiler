@@ -36,14 +36,13 @@
 #
 # Usage: layout/control/sdf/run_functional_sdf.sh [--out-dir <dir>]
 #   Without --out-dir, rewrites evidence/item7-digital*.json in place.
-#   With --out-dir <dir>, writes the three reports there and leaves evidence/
-#   untouched (a check run).
+#   With --out-dir <dir>, writes the three reports to the specified directory.
+#   Relative destinations are resolved from the caller's working directory.
 # Needs the pinned klt (klayout-tools 0.9.0 with the functional-verification
 # extra), iverilog >= 13.0, python3 and the PDK pinned in sim/pdk.json.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-cd "$repo"
 dir=layout/control/sdf
 scratch=sim/build/fv-sdf
 out_dir=evidence
@@ -53,6 +52,7 @@ while [[ $# -gt 0 ]]; do
     --out-dir)
       [[ $# -ge 2 && -n "$2" ]] || { echo "run_functional_sdf.sh: --out-dir requires a non-empty directory" >&2; exit 2; }
       out_dir="$2"
+      [[ "$out_dir" = /* ]] || out_dir="$PWD/$out_dir"
       shift 2
       ;;
     *)
@@ -62,6 +62,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+cd "$repo"
 for t in klt iverilog jq python3; do
   command -v "$t" >/dev/null || { echo "run_functional_sdf.sh: TOOL_MISSING: $t not on PATH" >&2; exit 1; }
 done
