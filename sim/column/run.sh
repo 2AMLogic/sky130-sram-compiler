@@ -17,7 +17,11 @@ done
 source sim/env.sh >/dev/null || { echo "run.sh: PDK environment refused (see env.sh error above)" >&2; exit 1; }
 python3 -I sim/column/lib/make_column_tb.py --check
 benches=("$@")
-[[ ${#benches[@]} -gt 0 ]] || benches=(col_read_snm col_hold_snm col_read0 col_read1 col_write0 col_write1 col_write0_nowen)
+if (( $# == 0 )); then
+  defaults=$(python3 -I sim/column/lib/make_column_tb.py --list-probes schematic) || exit 1
+  [[ -n "$defaults" ]] || { echo "run.sh: no schematic probes generated" >&2; exit 1; }
+  while IFS= read -r bench; do benches+=("$bench"); done <<< "$defaults"
+fi
 out="$repo/sim/build/column-probe"
 mkdir -p "$out"
 for b in "${benches[@]}"; do
