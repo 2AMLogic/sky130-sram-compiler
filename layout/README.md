@@ -175,7 +175,9 @@ those issues' records.
 | `sta.request.json` | the `klt sta` request (def mode, `spef`, `sdf: true`, one corner) |
 | `run_sta_sdf.sh` | regenerates the per-corner SDFs from the committed DEF + SPEF |
 | `fv-sdf-tt.request.json.in`, `fv-sdf-ss.request.json.in`, `fv-zero-delay-tt.request.json.in` | `klt functional-verification` request templates: the cocotb bench (`rtl/tb/cocotb/`, unmodified) against the routed netlist with `options.sdf` at tt and ss, and the unannotated negative control. `@SKY130_VARIANT_DIR@` is substituted at run time (the verb has no `--pdk` flag) |
-| `run_functional_sdf.sh` | materializes the requests and rewrites `evidence/item7-digital.json` (cited by the manifest), `evidence/item7-digital-ss-n40C-1v28.json` and `evidence/item7-digital-unannotated.json`; the dated record is `evidence/item7-digital-record-20261120.md` |
+| `run_functional_sdf.sh` | materializes the requests, validates template and report annotation identity (mode, SDF file, delay corner, scope), and writes `item7-digital.json` (cited by the manifest), `item7-digital-ss-n40C-1v28.json` and `item7-digital-unannotated.json` into `evidence/` (or `--out-dir <dir>` without replacing historical evidence); dated records are `evidence/item7-digital-record-20261120.md` and `evidence/item7-digital-isolation-20261213.md` |
+| `test_first_divergence.py`, `replay_first_divergence.py` | reduced single-vector cocotb regression and `klt functional-verification` replay isolating the first `ss_n40C_1v28` divergence (`write_read_walk`, `we=1, addr=0x00, din=0x5A5A5A5A`, `t = 31 ns`) against the unannotated and `tt_025C_1v80` runs plus live negative annotation controls (#313) |
+| `test_functional_sdf_gate.py` | PDK-free regression suite (CI item-10 `sdf-annotation-gate`) covering the full runner’s evidence-preservation checks, the replay’s full-entry requirement, and the diagnostic expected for each negative control |
 
 Everything in `sdf/` is tied to the placeholder 10 ns clock (#40); a re-route
 regenerates it (see the record).
