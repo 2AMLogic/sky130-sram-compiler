@@ -174,8 +174,9 @@ those issues' records.
 | `sram_ctrl.ss_n40C_1v28.sdf` | post-route SDF at the worst-setup corner the P&R response reports, written by `klt sta` on the same committed DEF + SPEF |
 | `sta.request.json` | the `klt sta` request (def mode, `spef`, `sdf: true`, one corner) |
 | `run_sta_sdf.sh` | regenerates the per-corner SDFs from the committed DEF + SPEF |
-| `fv-sdf-tt.request.json.in`, `fv-sdf-ss.request.json.in`, `fv-zero-delay-tt.request.json.in` | `klt functional-verification` request templates: the cocotb bench (`rtl/tb/cocotb/`, unmodified) against the routed netlist with `options.sdf` at tt and ss, and the unannotated negative control. `@SKY130_VARIANT_DIR@` is substituted at run time (the verb has no `--pdk` flag) |
-| `run_functional_sdf.sh` | materializes the requests and rewrites `evidence/item7-digital.json` (cited by the manifest), `evidence/item7-digital-ss-n40C-1v28.json` and `evidence/item7-digital-unannotated.json`; the dated record is `evidence/item7-digital-record-20261120.md` |
+| `fv.request.json.in` | the one `klt functional-verification` request template: the cocotb bench (`rtl/tb/cocotb/`, unmodified) against the routed netlist, with no `options.sdf` — as committed it is the unannotated negative control. `@SKY130_VARIANT_DIR@` is substituted when a case is generated (the verb has no `--pdk` flag) |
+| `make_fv_request.py` | derives the three cases from that base by adding `options.sdf` for `fv-sdf-tt` (`sram_ctrl.tt_025C_1v80.sdf`, `typ`, `dut`) and `fv-sdf-ss` (`sram_ctrl.ss_n40C_1v28.sdf`, `typ`, `dut`) and nothing for `fv-zero-delay-tt`, so netlist, cell models, bench, geometry and seeds are shared by construction; `test_make_fv_request.py` (PDK-free, run by CI) holds the derived requests to the three per-case templates they replace |
+| `run_functional_sdf.sh` | generates and materializes the requests and rewrites `evidence/item7-digital.json` (cited by the manifest), `evidence/item7-digital-ss-n40C-1v28.json` and `evidence/item7-digital-unannotated.json`; `--out-dir <dir>` writes the three reports there and leaves `evidence/` untouched; the dated record is `evidence/item7-digital-record-20261120.md` |
 
 Everything in `sdf/` is tied to the placeholder 10 ns clock (#40); a re-route
 regenerates it (see the record).
