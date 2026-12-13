@@ -3,14 +3,14 @@
   "kind": "generic",
   "status": "pass",
   "t1_item": 10,
-  "summary": "T1 item 10 (Repo hygiene): 29/29 attestation checks passed (klt signoff --attest)",
+  "summary": "T1 item 10 (Repo hygiene): 30/30 attestation checks passed (klt signoff --attest)",
   "source": "manifests/hygiene-inventory.json",
   "attestation": {
     "producer": "klt signoff --attest",
     "inventory_schema_version": 1,
     "hash_algorithm": "sha256-raw-bytes",
-    "check_count": 29,
-    "passed_count": 29,
+    "check_count": 30,
+    "passed_count": 30,
     "checks": [
       {
         "check": "present",
@@ -237,6 +237,19 @@
       {
         "check": "command",
         "role": "audit",
+        "name": "column-probe-selection",
+        "argv": [
+          "python3",
+          "-I",
+          "sim/column/lib/test_probe_selection.py"
+        ],
+        "cwd": ".",
+        "exit_status": 0,
+        "passed": true
+      },
+      {
+        "check": "command",
+        "role": "audit",
         "name": "check-gates",
         "argv": [
           "python3",
@@ -376,7 +389,7 @@
         "path": "manifests/hygiene-inventory.json",
         "scope": "repo"
       },
-      "content_hash": "sha256:2168ff53f24613e68165cb4ead6a3fabc04f415b782bc13b98a6d437198df7d2"
+      "content_hash": "sha256:ddccf61ed6806893df4ea798cc7a7a128f867355909c7db0f001173ddbd2126e"
     }
   }
 }
