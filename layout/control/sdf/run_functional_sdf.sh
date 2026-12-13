@@ -56,12 +56,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-for t in klt iverilog jq; do
+for t in klt iverilog jq python3; do
   command -v "$t" >/dev/null || { echo "run_functional_sdf.sh: TOOL_MISSING: $t not on PATH" >&2; exit 1; }
 done
 # shellcheck source=../../../sim/env.sh
 source sim/env.sh >/dev/null || { echo "run_functional_sdf.sh: PDK environment refused (see env.sh error above)" >&2; exit 1; }
 
+python3 -I "$dir/check_sdf_exports.py"
 mkdir -p "$out_dir"
 
 run() { # $1 = template stem, $2 = evidence output, $3 = annotated | control, $4 = expected SDF file (annotated only)
@@ -71,8 +72,6 @@ run() { # $1 = template stem, $2 = evidence output, $3 = annotated | control, $4
   sed "s|@SKY130_VARIANT_DIR@|$SKY130_VARIANT_DIR|g" "$tmpl" > "$req"
   local req_corner="" req_scope=""
   if [[ "$mode" == annotated ]]; then
-    [[ -n "$expected_sdf" && -f "$dir/$expected_sdf" ]] \
-      || { echo "run_functional_sdf.sh: $1: expected SDF file missing ($dir/$expected_sdf)" >&2; exit 1; }
     jq -e --arg sdf "$expected_sdf" \
       '.options.sdf | .file == $sdf
        and (.corner | type == "string" and length > 0)

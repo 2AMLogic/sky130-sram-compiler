@@ -33,6 +33,14 @@ SDF_FILES = (
     "sram_ctrl.ss_n40C_1v28.sdf",
 )
 
+INTERCONNECT_ONLY_CELL = """ (CELL
+  (CELLTYPE "sram_ctrl")
+  (INSTANCE)
+  (DELAY (ABSOLUTE (INTERCONNECT clk clkbuf_0_clk.A (0.000:0.000:0.000))))
+ )
+)
+"""
+
 EVIDENCE_FILES = (
     "item7-digital.json",
     "item7-digital-ss-n40C-1v28.json",
@@ -192,11 +200,8 @@ class FunctionalSdfGateTest(unittest.TestCase):
         (self.repo / "sim").mkdir(parents=True)
         self.bin_dir.mkdir(parents=True)
 
-        shutil.copy2(SDF_DIR / "run_functional_sdf.sh", self.sdf_dir / "run_functional_sdf.sh")
-        for name in TEMPLATES:
+        for name in (*TEMPLATES, *SDF_FILES, "run_functional_sdf.sh", "replay_first_divergence.py", "check_sdf_exports.py"):
             shutil.copy2(SDF_DIR / name, self.sdf_dir / name)
-        for name in SDF_FILES:
-            (self.sdf_dir / name).write_text('(DELAYFILE (DESIGN "sram_ctrl"))\n')
 
         (self.repo / "sim/env.sh").write_text(STUB_ENV)
         for name, body in (("klt", STUB_KLT), ("iverilog", STUB_IVERILOG)):
@@ -364,6 +369,47 @@ class FunctionalSdfGateTest(unittest.TestCase):
         invoked = self.klt_log.read_text().splitlines() if self.klt_log.exists() else []
         self.assertNotIn(".fv-fv-sdf-ss.request.json", invoked)
 
+    def test_sdf_without_cell_arcs_rejected_by_runner_and_replay(self):
+        for name in SDF_FILES:
+            with self.subTest(sdf=name):
+                path = self.sdf_dir / name
+                export = path.read_text()
+                header, _ = export.split(" (CELL\n", 1)
+                path.write_text(header + INTERCONNECT_ONLY_CELL)
+                self.addCleanup(path.write_text, export)
+
+                result = self.run_script()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"{name}: SDF content does not match the reviewed export", result.stderr)
+                self.assertFalse(self.klt_log.exists())
+                for report, sentinel in self.sentinels.items():
+                    self.assertEqual((self.ev_dir / report).read_bytes(), sentinel.encode())
+
+                replay_out = self.root / "replay-out"
+                result = subprocess.run(
+                    [sys.executable, "-I", str(self.sdf_dir / "replay_first_divergence.py"),
+                     "--out-dir", str(replay_out), "--klt", str(self.bin_dir / "klt")],
+                    env={**os.environ, "SKY130_VARIANT_DIR": "/stub/pdk/sky130A", "KLT_STUB_LOG": str(self.klt_log)},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"{name}: SDF content does not match the reviewed export", result.stderr)
+                self.assertFalse(self.klt_log.exists())
+                self.assertFalse(replay_out.exists())
+                path.write_text(export)
+
+    def test_regenerated_sdf_date_is_accepted(self):
+        for name in SDF_FILES:
+            path = self.sdf_dir / name
+            export, replaced = re.subn(r'^ \(DATE "[^"]*"\)$', ' (DATE "Fri Dec 11 12:00:00 2026")',
+                                       path.read_text(), flags=re.MULTILINE)
+            self.assertEqual(replaced, 1)
+            path.write_text(export)
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_empty_out_dir_rejected(self):
         res = self.run_script("valid", extra_args=("--out-dir", ""))
         self.assertEqual(res.returncode, 2)
@@ -373,7 +419,7 @@ class FunctionalSdfGateTest(unittest.TestCase):
 class ReplayGateTest(unittest.TestCase):
     def test_entries_default_only_on_requests(self):
         filename = "sram_ctrl.ss_n40C_1v28.sdf"
-        sdf = {"file": filename, "scope": "dut", "corner": "typ", "annotated": True}
+        sdf = {"file": str(SDF_DIR / filename), "scope": "dut", "corner": "typ", "annotated": True}
         self.assertTrue(replay.matches_annotation(sdf, filename, request=True))
         self.assertFalse(replay.matches_annotation(sdf, filename))
         for entries in ("all", "interconnect", None):
@@ -383,6 +429,11 @@ class ReplayGateTest(unittest.TestCase):
                         replay.matches_annotation({**sdf, "entries": entries}, filename, request=request),
                         entries == "all",
                     )
+
+    def test_request_cannot_use_a_different_path_with_the_same_basename(self):
+        filename = "sram_ctrl.ss_n40C_1v28.sdf"
+        sdf = {"file": f"/another/export/{filename}", "scope": "dut", "corner": "typ"}
+        self.assertFalse(replay.matches_annotation(sdf, filename, request=True))
 
     def test_control_requires_its_own_diagnostic_and_no_report(self):
         with tempfile.TemporaryDirectory() as tmp:

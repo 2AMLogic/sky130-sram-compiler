@@ -26,6 +26,9 @@ import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))  # -I drops the script directory
+from check_sdf_exports import require_reviewed_exports
+
 REPO = HERE.parents[2]
 DEFAULT_OUT = REPO / "sim/build/fv-sdf-first-divergence"
 
@@ -42,9 +45,15 @@ def sdf_basename(sdf):
 def matches_annotation(sdf, expected_file, *, request=False):
     if expected_file is None:
         return sdf is None
+    if not isinstance(sdf, dict):
+        return False
+    file_matches = (
+        sdf.get("file") == str((HERE / expected_file).resolve())
+        if request
+        else sdf_basename(sdf) == expected_file
+    )
     return (
-        isinstance(sdf, dict)
-        and sdf_basename(sdf) == expected_file
+        file_matches
         and sdf.get("corner") == "typ"
         and sdf.get("scope") == "dut"
         and sdf.get("entries", "all" if request else None) == "all"
@@ -130,6 +139,7 @@ def main():
     if not pdk_dir:
         sys.exit("replay_first_divergence.py: SKY130_VARIANT_DIR unset (source sim/env.sh first)")
 
+    require_reviewed_exports()
     klt_cmd = shlex.split(args.klt)
     out_root = pathlib.Path(args.out_dir).resolve()
     req_dir = out_root / "requests"

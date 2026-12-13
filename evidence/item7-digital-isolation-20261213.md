@@ -161,3 +161,18 @@ wrong scope it also reads the Icarus build log to verify the unresolved
 control, klt executed the vector and exited 3. The replay recorded
 `rejected=False` and exited 1. The pinned full-bench rerun reproduced the counts
 above, and the reduced slow-corner vector again failed at 31 ns.
+
+### SDF export validation, 2026-12-13
+
+Both entry points now verify each corner against the SHA-256 digest of its
+reviewed SDF export, excluding OpenSTA's generated `DATE` header. With
+klt 0.9.0, a same-named slow-corner export containing only interconnect
+delays previously yielded 5/5 passing tests. Using the corresponding
+replacement at the typical corner made the replay's `ready` edge fall at
+30.000 ns, the same as zero delay. Both entry points now reject those
+replacements before simulation. The full runner preserved all three prior
+reports byte-for-byte.
+
+All 25 PDK-free tests passed. The pinned full-bench rerun reproduced 5/5
+typical, 1/5 slow, and 5/5 unannotated. The reduced slow-corner vector again
+failed at 31.000 ns, with `ready` falling at 33.640 ns.
