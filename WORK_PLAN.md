@@ -7,7 +7,7 @@ The generated region reflects the label state when the last update was prepared.
 Use its timestamp to compare the snapshot with live labels.
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-16T04:36:46Z (snapshot; compare against live labels)_
+_Generated: 2026-12-16T20:12:16Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -45,16 +45,12 @@ Issues currently being built (`loom:building`).
 
 - **#267**: Follow-on from PR #266: make_controls_record.py and short-path Conclusion still carry run-specific literals
 - **#313**: T1 item 7 — isolate the first failing controller SDF vector
-- **#315**: Generate controller SDF cases from one functional verification request
-- **#322**: Share PDK directory resolution between the marker and three-deck DRC runners
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
 - **#314**: test: isolate first ss_n40C_1v28 SDF failure and gate annotation *(held)*
-- **#316**: refactor: derive the controller SDF requests from one base request
-- **#323**: refactor: share the DRC runners' PDK variant-dir resolution
 
 ## Approved (Awaiting Merge)
 
@@ -87,9 +83,9 @@ _None._
 | Very important | 1 |
 | Important | 2 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 4 |
+| In Progress (`loom:building`) | 2 |
 | Held, no other bucket | 2 |
-| PRs awaiting review | 3 |
+| PRs awaiting review | 1 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 4 |
 | Architect / Hermit proposals | 1 |
