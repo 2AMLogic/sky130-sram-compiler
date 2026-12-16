@@ -20,9 +20,9 @@
 set -eu
 G=${1:?layout.gds}; O=${2:?outdir}; PRE=${3:-}
 command -v klt >/dev/null || { echo "three_deck_drc: klt not on PATH" >&2; exit 1; }
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 . "$HERE/variant_dir.sh"
-PDK_DIR=$(sky130_drc_variant_dir three_deck_drc) || exit 1
+sky130_drc_variant_dir three_deck_drc || exit 1
 MR=$PDK_DIR/libs.tech/klayout/drc/sky130A_mr.drc
 [ -f "$MR" ] || { echo "three_deck_drc: mr deck not found at $MR (set SKY130_VARIANT_DIR=<.../sky130A> to override)" >&2; exit 1; }
 mkdir -p "$O"

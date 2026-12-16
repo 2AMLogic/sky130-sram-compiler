@@ -125,6 +125,29 @@ class PDKResolution(unittest.TestCase):
         self.assertIn("three_deck_drc: mr deck not found at", r.stderr)
         self.assertIn("SKY130_VARIANT_DIR", r.stderr)
 
+    def test_variant_dir_keeps_trailing_newline_in_both_runners(self):
+        # Only the unrequested neighbor has a deck. Both the fixture builder
+        # and the missing-deck diagnostic must receive the exact override.
+        requested = self.variant.with_name("sky130A\n")
+        r = self.run_checks(self.out, SKY130_VARIANT_DIR=str(requested),
+                            KLT_STUB_GDS="one_case")
+        self.assertEqual(
+            self.py_log.read_text(),
+            f"-I {REPO / 'verification/marker/build_cases.py'} {requested} {self.out}\n")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn(f"three_deck_drc: mr deck not found at {requested / DECK_REL} ", r.stderr)
+        self.assertFalse(self.klt_log.exists())
+
+    def test_relative_runner_paths_with_cdpath(self):
+        for script, args in ((THREE_DECK, ["dummy.gds", str(self.out)]),
+                             (RUN_CHECKS, [str(self.out)])):
+            with self.subTest(script=script):
+                r = subprocess.run(
+                    [script.relative_to(REPO), *args], cwd=REPO,
+                    env=self.run_env(CDPATH=".", KLT_PY=str(self.klt_py), KLT_STUB_GDS="one_case"),
+                    capture_output=True, text=True, timeout=120)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_non_absolute_dir_fails_naming_override(self):
         r = self.run_three_deck(PDK_ROOT="relative/pdk", PDK="sky130A")
         self.assertNotEqual(r.returncode, 0)
