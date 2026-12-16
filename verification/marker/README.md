@@ -21,7 +21,10 @@ The three-deck invocations themselves live in `design/bitcell/three_deck_drc.sh`
 shared with `design/bitcell/run_drc.sh` so the load-bearing deck flags have one
 source; per-deck stderr is kept as `<case>.<deck>.err` and any deck/klt failure
 aborts the run (klt exit-code contract: 0 clean, 3 violations, 4 `coverage_unknown`
-are normal outcomes).
+are normal outcomes). The PDK directory is shared the same way:
+`design/bitcell/variant_dir.sh` is the one resolver both `run_checks.sh` (for
+`build_cases.py`) and `three_deck_drc.sh` (for the mr deck) source, so the
+fixtures and the deck always come from one install.
 
 The `sky130A_mr.drc` run without the `--deck-var` trio that helper passes
 silently checks nothing (`coverage_unknown`, 0 violations); the stripped-marker

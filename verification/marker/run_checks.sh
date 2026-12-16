@@ -6,12 +6,9 @@ set -eu
 OUT=${1:?outdir}; mkdir -p "$OUT"
 command -v klt >/dev/null || { echo "klt not on PATH" >&2; exit 1; }
 KLT_PY=${KLT_PY:-$(head -1 "$(command -v klt)" | sed 's/^#!//')}
-PDK_DIR=${SKY130_VARIANT_DIR:-${PDK_ROOT:-$HOME/.ciel}/${PDK:-sky130A}}
-case $PDK_DIR in
-  /*) ;;
-  *) echo "run_checks: PDK_DIR='$PDK_DIR' is not an absolute variant dir (override with SKY130_VARIANT_DIR=<.../sky130A>)" >&2; exit 1;;
-esac
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
+. "$HERE/../../design/bitcell/variant_dir.sh"
+sky130_drc_variant_dir run_checks || exit 1
 "$KLT_PY" -I "$HERE/build_cases.py" "$PDK_DIR" "$OUT"
 # The three-deck invocations are design/bitcell/three_deck_drc.sh (shared with
 # design/bitcell/run_drc.sh, one source for the mr deck-var trio); stderr is
