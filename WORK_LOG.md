@@ -5,6 +5,12 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ## Entries
 
+### 2026-12-13
+
+- **PR #318**: refactor(column): select default probes from generated requests
+- **PR #312**: chore(loom): resync installed Loom to v0.20.125
+- **Issue #317** (closed): Derive default column probe lists from the testbench generator
+
 ### 2026-12-08
 
 - **PR #310**: chore(loom): resync installed Loom to v0.20.112
