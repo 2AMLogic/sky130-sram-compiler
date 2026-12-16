@@ -7,6 +7,11 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ### 2026-12-16
 
+- **PR #325**: chore(loom): resync installed Loom to v0.20.144
+- **PR #323**: refactor: share the DRC runners' PDK variant-dir resolution
+- **Issue #322** (closed): Share PDK directory resolution between the marker and three-deck DRC runners
+- **PR #316**: refactor: derive the controller SDF requests from one base request
+- **Issue #315** (closed): Generate controller SDF cases from one functional verification request
 - **PR #319**: chore(loom): resync installed Loom to v0.20.136
 
 ### 2026-12-13
