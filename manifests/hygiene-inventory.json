@@ -33,6 +33,7 @@
     {"name": "drc-exit-gate", "argv": ["python3", "-I", "verification/hygiene/test_drc_exit_gate.py"]},
     {"name": "erc-exit-gate", "argv": ["python3", "-I", "verification/hygiene/test_erc_exit_gate.py"]},
     {"name": "lvs-report", "argv": ["python3", "-I", "design/test_lvs_report.py"]},
+    {"name": "fv-sdf-requests", "argv": ["python3", "-I", "layout/control/sdf/test_make_fv_request.py"]},
     {"name": "snm-pex-dut", "argv": ["python3", "-I", "sim/column/lib/test_snm_pex.py"]},
     {"name": "pex-exit-gate", "argv": ["python3", "-I", "design/macro/lvs/test_run_pex.py"]}
   ]
