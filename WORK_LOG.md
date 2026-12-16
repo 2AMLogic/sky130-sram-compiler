@@ -5,6 +5,10 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ## Entries
 
+### 2026-12-16
+
+- **PR #319**: chore(loom): resync installed Loom to v0.20.136
+
 ### 2026-12-13
 
 - **PR #318**: refactor(column): select default probes from generated requests
