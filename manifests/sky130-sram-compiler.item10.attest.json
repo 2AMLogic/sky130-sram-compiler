@@ -3,14 +3,14 @@
   "kind": "generic",
   "status": "pass",
   "t1_item": 10,
-  "summary": "T1 item 10 (Repo hygiene): 29/29 attestation checks passed (klt signoff --attest)",
+  "summary": "T1 item 10 (Repo hygiene): 30/30 attestation checks passed (klt signoff --attest)",
   "source": "manifests/hygiene-inventory.json",
   "attestation": {
     "producer": "klt signoff --attest",
     "inventory_schema_version": 1,
     "hash_algorithm": "sha256-raw-bytes",
-    "check_count": 29,
-    "passed_count": 29,
+    "check_count": 30,
+    "passed_count": 30,
     "checks": [
       {
         "check": "present",
@@ -341,6 +341,19 @@
       {
         "check": "command",
         "role": "audit",
+        "name": "fv-sdf-requests",
+        "argv": [
+          "python3",
+          "-I",
+          "layout/control/sdf/test_make_fv_request.py"
+        ],
+        "cwd": ".",
+        "exit_status": 0,
+        "passed": true
+      },
+      {
+        "check": "command",
+        "role": "audit",
         "name": "snm-pex-dut",
         "argv": [
           "python3",
@@ -376,7 +389,7 @@
         "path": "manifests/hygiene-inventory.json",
         "scope": "repo"
       },
-      "content_hash": "sha256:f15325578a5432b8693aadd7ad8a564acea944874d009c67d5bea55e78c31a85"
+      "content_hash": "sha256:ddccf61ed6806893df4ea798cc7a7a128f867355909c7db0f001173ddbd2126e"
     }
   }
 }
