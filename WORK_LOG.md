@@ -3,7 +3,15 @@
 Chronological record of merged pull requests and closed issues, newest first.
 Maintained by the Loom Guide role; entries are appended automatically.
 
+## Archives
+
+- [2026-10](work_log/WORK_LOG_2026-10.md)
+
 ## Entries
+
+### 2026-12-17
+
+- **PR #327**: Bump Repo Skills 0.26.1 -> 0.29.20
 
 ### 2026-12-16
 
@@ -354,11 +362,3 @@ Maintained by the Loom Guide role; entries are appended automatically.
 - **Issue #16** (closed): Consolidate duplicated write-ladder and scrub logic in record generators
 - **Issue #14** (closed): Bitcell: Monte Carlo on write margin (worst corner 0.203 V, no mismatch evidence)
 - **Issue #21** (closed): Consolidate record provenance helpers; drop hardcoded klt version fallback
-
-### 2026-10-17
-
-- **PR #1**: chore(loom): Install Loom 0.19.1181
-- **PR #9**: feat: pin sky130 PDK, add env resolver and toolchain smoke bench
-- **PR #11**: docs: record sky130 deck treatment of the SRAM core-area marker
-- **Issue #4** (closed): Pin the PDK and commit a smoke simulation for both toolchain halves (T1 item 9 bring-up)
-- **Issue #6** (closed): Record how klt's sky130 deck treats the SRAM core-area marker
