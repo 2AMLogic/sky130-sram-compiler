@@ -101,7 +101,7 @@
         "role": "testbench",
         "path": "sim/bitcell/lib/make_write_mc_record.py",
         "passed": true,
-        "content_hash": "sha256:369889d4d30fa2a76a520d7701cdc0fd5a7acc5e7d80243008dda23965c673ff"
+        "content_hash": "sha256:2c6b604b13fb104e8af17033b3ad6d02103ff5f78accaa658f3309e26e89e872"
       },
       {
         "check": "present",
