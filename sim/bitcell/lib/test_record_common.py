@@ -368,12 +368,49 @@ class ValidLadder(unittest.TestCase):
 
 
 class WriteMCConclusion(unittest.TestCase):
+    NO_GRADED_CLAIM = ("This record lacks the determinism control, negative control and `klt yield` report "
+                       "required for a graded yield claim.")
+
+    @staticmethod
+    def samples(kstars):
+        return [mc_sample(rc.LADDER, "fs_mm", 1.62, -40, k, i) for i, k in enumerate(kstars)]
+
+    def conclusion(self, text):
+        self.assertIn("## Conclusion\n", text, "the record carries no Conclusion")
+        return text.split("## Conclusion\n", 1)[1].split("\n## ", 1)[0]
+
     def test_complete_report_with_one_no_flip(self):
         record = regenerate_write_mc_record(rc.LADDER, (10, -1, 12))
-        conclusion = record.split("## Conclusion\n", 1)[1].split("\n## ", 1)[0]
+        conclusion = self.conclusion(record)
         self.assertIn("1 of 3 valid samples failed to flip.", conclusion)
         self.assertNotIn("No sample failed to flip", conclusion)
         self.assertNotIn("No mismatch-driven write failure", conclusion)
+        self.assertNotIn("partial", conclusion)
+
+    def test_short_run_with_a_no_flip_sample_concludes_with_the_observed_count(self):
+        """A short run (units below the requested n) used to get no Conclusion at all, so an observed
+        no-flip showed only in the table's `no-flip` column."""
+        whole = [mc_sample(rc.LADDER, "sf_mm", 1.98, 125, 8, i) for i in range(8)]
+        for name, samples, landed, count in (
+                ("one point", self.samples((10, -1, 12, 14, None)), "1 of 1 points", "1 of 4 valid samples failed to flip."),
+                ("two points", self.samples((10, -1, 12, 14, None)) + whole, "1 of 2 points", "1 of 12 valid samples failed to flip.")):
+            with self.subTest(record=name):
+                text, _ = write_mc_record([samples], mc={"n": 8, "seed": 7})
+                conclusion = self.conclusion(text)
+                self.assertIn(count, conclusion)
+                self.assertIn(f"The run is partial: 8 samples were requested per point and fewer valid ladders landed at {landed}; "
+                              "this count covers the valid samples only and is not a complete result.", conclusion)
+                self.assertIn(self.NO_GRADED_CLAIM, conclusion)
+                self.assertNotIn("at every point", conclusion)
+
+    def test_short_run_with_zero_no_flip_still_says_partial(self):
+        text, _ = write_mc_record([self.samples((10, 12, 14, 16, None))], mc={"n": 8, "seed": 7})
+        conclusion = self.conclusion(text)
+        self.assertIn("0 of 4 valid samples failed to flip.", conclusion)
+        self.assertIn("The run is partial: 8 samples were requested per point and fewer valid ladders landed at 1 of 1 points; "
+                      "this count covers the valid samples only and is not a complete result.", conclusion)
+        self.assertIn(self.NO_GRADED_CLAIM, conclusion)
+        self.assertNotIn("at every point", conclusion)
 
 
 class WriteMCLimitsDerivedFromInputs(unittest.TestCase):
@@ -418,7 +455,7 @@ class WriteMCLimitsDerivedFromInputs(unittest.TestCase):
 
     def test_observed_no_flip_drops_the_rule_of_three(self):
         """The defect: a 'zero no-flip count ... (rule of three ...)' limit emitted beside an observed
-        no-flip, on the complete path (Conclusion) and on the short path (table; it has no Conclusion).
+        no-flip, on the complete path and on the short path (Conclusion and table on both).
         Uses n_min = 4 > 3 so only total_noflip > 0 suppresses the clause."""
         for name, kstars, n, listed in (("complete", (10, -1, 12, 14), 4, "1 of 4 valid samples failed to flip."),
                                         ("short", (10, -1, 12, 14, None), 8, "| fs_mm | 1.62 | -40 | 5 | 4 | 1 | 0 |")):

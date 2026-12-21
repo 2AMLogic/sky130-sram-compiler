@@ -192,10 +192,12 @@ def main():
         later = {c["corner_id"]: write_ladder(c) for c in reps[-1]["corners"]}
         bv = [(c["corner_id"], write_ladder(c)) for c in reps[0]["corners"] if write_ladder(c)]
         nb, ns = len(bv), sum(1 for i, w in bv if later.get(i) == w)
-    if not short:
-        L += ["## Conclusion", "",
-              f"{total_noflip} of {total_valid} valid samples failed to flip. "
-              "This record lacks the determinism control, negative control and `klt yield` report required for a graded yield claim.", ""]
+    L += ["## Conclusion", "",
+          f"{total_noflip} of {total_valid} valid samples failed to flip. "
+          + (f"The run is partial: {mc.get('n')} samples were requested per point and fewer valid ladders landed at "
+             f"{len(short)} of {len(covered)} points; this count covers the valid samples only and is not a complete result. "
+             if short else "")
+          + "This record lacks the determinism control, negative control and `klt yield` report required for a graded yield claim.", ""]
     if cmp_lines:
         bmc = reps[0]["environment"].get("monte_carlo", {})
         seed_note = (f"The request and seed {mc.get('seed')} are unchanged, so a re-run index is the same mismatch draw."
