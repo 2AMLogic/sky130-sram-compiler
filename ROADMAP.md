@@ -47,14 +47,15 @@ Also in tree, ahead of the spec:
 - Column benches and a cocotb control bench that run locally at one corner
   (`sim/column/`, `rtl/tb/cocotb/`), with 11 committed grid requests that have
   not been run as a campaign: `sim/column/corners/` does not exist.
-- Provisional item-7 analog inputs, all at `tt`, 1.8 V, 25 °C (#207, closed):
-  extract-only capacity on the bitcell and the full macro (93.6 min, 6.2 GiB
+- Provisional item-7 analog inputs (#207, closed) include extract-only
+  capacity on the bitcell and the full macro (93.6 min, 6.2 GiB
   peak, 51,226 devices / 17,259 nets; `sim/column/records/20261121-3c2d73b.md`,
-  #208); the column benches on an LVS-matched slice, where the write completion
-  bound moved from 0.35–0.40 ns to 0.45–0.50 ns
-  (`sim/column/records/20261123-69ff7430.md`, #209); and hold / read `eye_snm`
-  on the extracted half-cell column, 0.707994 → 0.707859 V and 0.429380 →
-  0.428921 V (`sim/column/records/20261124-snm-pex.md`, #210, #228).
+  #208). Both electrical comparisons used `tt`, 1.8 V, 25 °C. On an LVS-matched
+  column slice, the write completion bound moved from 0.35–0.40 ns to
+  0.45–0.50 ns (`sim/column/records/20261123-69ff7430.md`, #209). Hold / read
+  `eye_snm` on the extracted half-cell column moved from 0.707994 to
+  0.707859 V and from 0.429380 to 0.428921 V
+  (`sim/column/records/20261124-snm-pex.md`, #210, #228).
 
 Since 2026-11-24 the merged work has been maintenance of the record writers,
 runners and their tests (run-specific literals removed, shared helpers,
@@ -80,7 +81,7 @@ by the signoff record.
    records, `reuse.lock.json`) is one commit dated 2026-10-17, has carried
    `loom:changes-requested` since 2026-10-22 and conflicts with `main`. Its
    decision records are numbered 0001 to 0003, and `main` now holds its own
-   0001 and 0002. Done when: the branch is rebased or superseded, the #6/#7
+   0001 and 0002. Done when: PR #12 is rebased onto `main`, the #6/#7
    findings are folded in with their stated limits, the SNM-extractor pin and
    the write-pulse contract each have a decision record, and the PR is back at
    `loom:review-requested`. This is drafting; ratification stays with the
@@ -146,9 +147,10 @@ by the signoff record.
 
 ## Open direction questions
 
-1. PR #12 has not moved since 2026-10-17 and conflicts with `main`. Should the
-   spec draft be rebased in place, or superseded by a fresh PR under #8 that
-   starts from the current tree?
+1. PR #12 has not moved since 2026-10-17 and conflicts with `main`. The
+   operator's current ruling designates PR #12 as the ratification vehicle.
+   Should the operator retain that path or authorize a fresh PR under #8 that
+   supersedes it and starts from the current tree?
 2. What clock target does the control block close timing against? #40 cannot
    start until the spec names one, and nothing in the tree does.
 3. The README states the supply as 1.8 V ±10%, yet the two failing control
