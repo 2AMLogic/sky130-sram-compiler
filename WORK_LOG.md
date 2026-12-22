@@ -11,6 +11,9 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ### 2026-12-22
 
+- **PR #336**: test: split bitcell record suite into three focused modules
+- **PR #335**: chore(loom): resync installed Loom to v0.20.165
+- **Issue #273** (closed): Split sim/bitcell/lib/test_record_common.py into focused sibling test modules
 - **PR #332**: chore(loom): resync installed Loom to v0.20.164
 
 ### 2026-12-21
