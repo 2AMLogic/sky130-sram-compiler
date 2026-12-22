@@ -160,7 +160,13 @@
         "argv": [
           "python3",
           "-I",
-          "sim/bitcell/lib/test_record_common.py"
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "sim/bitcell/lib",
+          "-p",
+          "test_record_*.py"
         ],
         "cwd": ".",
         "exit_status": 0,
@@ -389,7 +395,7 @@
         "path": "manifests/hygiene-inventory.json",
         "scope": "repo"
       },
-      "content_hash": "sha256:ddccf61ed6806893df4ea798cc7a7a128f867355909c7db0f001173ddbd2126e"
+      "content_hash": "sha256:267599e5068953dc3328bac7b27fa810d8b6526273ffddaeaf3b8527ee4f6881"
     }
   }
 }
