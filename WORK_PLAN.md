@@ -7,7 +7,7 @@ The generated region reflects the label state when the last update was prepared.
 Use its timestamp to compare the snapshot with live labels.
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-22T06:43:43Z (snapshot; compare against live labels)_
+_Generated: 2026-12-22T09:22:58Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -67,7 +67,7 @@ Issues carrying `loom:curated`.
 
 ## Proposed (Architect / Hermit)
 
-- **#273**: Split sim/bitcell/lib/test_record_common.py into focused sibling test modules *(hermit)* *(held)*
+- **#273**: Split sim/bitcell/lib/test_record_common.py into focused sibling test modules *(hermit)*
 
 ## Epics
 

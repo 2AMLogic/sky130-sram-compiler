@@ -9,6 +9,10 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ## Entries
 
+### 2026-12-22
+
+- **PR #332**: chore(loom): resync installed Loom to v0.20.164
+
 ### 2026-12-21
 
 - **PR #330**: docs: refresh the roadmap to 2026-12-21
