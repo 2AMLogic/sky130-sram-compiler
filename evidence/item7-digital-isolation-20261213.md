@@ -176,3 +176,47 @@ reports byte-for-byte.
 All 25 PDK-free tests passed. The pinned full-bench rerun reproduced 5/5
 typical, 1/5 slow, and 5/5 unannotated. The reduced slow-corner vector again
 failed at 31.000 ns, with `ready` falling at 33.640 ns.
+
+### Report path and delay-mode validation, 2026-12-22
+
+Two further cases let a result be recorded under SDF timing it did not use.
+Both entry points now apply one check, `layout/control/sdf/check_fv_annotation.py`,
+to every request before klt runs and to every report before it is used.
+
+**Delay mode.** klt 0.9.0 passes `-T typ` to Icarus and then the request's
+`options.build_args`, and Icarus takes the last `-T`. With only `build_args`
+added to `fv.request.json.in`, every report still said `corner: typ`:
+
+| `options.build_args` | slow-corner `dut._070_` (`wen` D input) falls at | reported corner |
+|---|---|---|
+| none | 31.913 ns | `typ` |
+| `["-Tmax"]`, `["-T", "max"]`, `["-vTmax"]` | 31.950 ns | `typ` |
+| `["-Tmin"]` | 31.877 ns | `typ` |
+
+With `["-Tmax"]` the previous runner exited 0 and published a 5/5 typical
+report, and the previous replay exited 0. Neither the report nor
+`build_icarus.log` records the compile command, so an annotated request that
+passes any compiler argument is now refused before klt runs; both entry points
+exit 1 for the joined and the split form. klt 0.9.0 itself refused
+`-gno-specify`, `-gno-interconnect` and a `FUNCTIONAL` define with exit 1 and
+no report. The host `klt 0.10.11.dev396` accepts the same `-Tmax` override.
+
+**Report file.** The previous checks compared only the file name. With
+klt 0.9.0 the typical export, copied to
+`previous-run/sram_ctrl.ss_n40C_1v28.sdf`, gave a 5/5 report naming that
+absolute path. Returned for the slow case, it was published as
+`item7-digital-ss-n40C-1v28.json` over the previous report. The reported name
+is now resolved as its format says — the absolute path klt 0.9.0 reports, or
+the repository path later releases report — and must be the reviewed export
+itself. A repository path reads the same in every checkout, so that form must
+also carry the export's SHA-256. The same report is now rejected with exit 1
+and the previous slow-corner report is left byte-identical.
+
+All 33 PDK-free gate tests and 23 request-generator tests passed. With
+klt 0.9.0 the full-bench rerun reproduced 5/5 typical, 1/5 slow and 5/5
+unannotated, and the reduced slow-corner vector again failed at 31.000 ns with
+`ready` falling at 33.640 ns. The full runner gave the same counts with the
+host `klt 0.10.11.dev396`, whose reports name the export by repository path
+and SHA-256. Under that host build the replay's `wrong_scope` control is not
+recognised, at this commit and at the previous one: its elaboration diagnostic
+is worded differently from klt 0.9.0's, which the control matches.

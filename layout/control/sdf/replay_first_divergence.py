@@ -27,39 +27,12 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # -I drops the script directory
+import check_fv_annotation as gate
 import make_fv_request as fv
 from check_sdf_exports import require_reviewed_exports
 
 REPO = HERE.parents[2]
 DEFAULT_OUT = REPO / "sim/build/fv-sdf-first-divergence"
-
-
-def sdf_basename(sdf):
-    if not isinstance(sdf, dict):
-        return None
-    f = sdf.get("file")
-    if isinstance(f, dict):
-        f = f.get("path")
-    return pathlib.Path(f).name if isinstance(f, str) and f else None
-
-
-def matches_annotation(sdf, expected_file, *, request=False):
-    if expected_file is None:
-        return sdf is None
-    if not isinstance(sdf, dict):
-        return False
-    file_matches = (
-        sdf.get("file") == str((HERE / expected_file).resolve())
-        if request
-        else sdf_basename(sdf) == expected_file
-    )
-    return (
-        file_matches
-        and sdf.get("corner") == "typ"
-        and sdf.get("scope") == "dut"
-        and sdf.get("entries", "all" if request else None) == "all"
-        and (request or sdf.get("annotated") is True)
-    )
 
 
 def replay_request(case, pdk_variant_dir):
@@ -148,17 +121,19 @@ def main():
 
     for label, case, want_status, want_rc, want_sdf in runs:
         req = replay_request(case, pdk_dir)
-        if not matches_annotation(req.get("options", {}).get("sdf"), want_sdf, request=True):
-            errors.append(f"{label}: unexpected annotation in {case} (expected SDF {want_sdf!r}, all entries when annotated)")
+        problem = gate.request_problem(req, want_sdf, req_dir)
+        if problem:
+            errors.append(f"{label}: {case} request rejected before klt ran: {problem}")
             continue
         rc, report, stderr = run_klt(klt_cmd, req, req_dir / f"{label}.request.json", out_root / f"replay-{label}")
         if rc != want_rc or report is None or report.get("status") != want_status:
             errors.append(f"{label}: got rc={rc} status={report.get('status') if report else None} (want rc={want_rc} status={want_status}); stderr={stderr[:200]}")
             continue
-        sdf = report.get("environment", {}).get("sdf")
-        if not matches_annotation(sdf, want_sdf):
-            errors.append(f"{label}: unexpected report annotation: {sdf!r}")
+        problem = gate.report_problem(report, want_sdf)
+        if problem:
+            errors.append(f"{label}: report rejected: {problem}")
             continue
+        sdf = report["environment"]["sdf"] if want_sdf else None
         t0 = (report.get("tests") or [{}])[0]
         if label == "ss_n40C_1v28":
             msg = t0.get("error_message") or ""
@@ -170,7 +145,7 @@ def main():
             "sim_time_ns": t0.get("sim_time_ns"),
             "error_type": t0.get("error_type"),
             "error_first_line": (t0.get("error_message") or "").splitlines()[0] if t0.get("error_message") else None,
-            "sdf_file": sdf_basename(sdf),
+            "sdf_file": want_sdf,
             "sdf_corner": (sdf or {}).get("corner"),
             "sdf_scope": (sdf or {}).get("scope"),
             "sdf_entries": (sdf or {}).get("entries"),
@@ -183,9 +158,9 @@ def main():
         if trc != 0 or not trace_report or not trace_file.is_file():
             errors.append(f"trace {label}: failed rc={trc} stderr={tstderr[:200]}")
             continue
-        trace_sdf = trace_report.get("environment", {}).get("sdf")
-        if not matches_annotation(trace_sdf, want_sdf):
-            errors.append(f"trace {label}: unexpected report annotation: {trace_sdf!r}")
+        problem = gate.report_problem(trace_report, want_sdf)
+        if problem:
+            errors.append(f"trace {label}: report rejected: {problem}")
             continue
         tdata = json.loads(trace_file.read_text())
         evs = tdata["events"]

@@ -73,19 +73,18 @@ mkdir -p "$out_dir"
 
 run() { # $1 = case, $2 = evidence output, $3 = annotated | control, $4 = expected SDF file (annotated only)
   local req="$dir/.fv-$1.request.json" out="$2" mode="$3" expected_sdf="${4:-}"
-  python3 -I "$dir/make_fv_request.py" "$1" --pdk-dir "$SKY130_VARIANT_DIR" --out "$req"
+  local -a expect=(--control)
+  local want="the zero-delay control without options.sdf"
   if [[ "$mode" == annotated ]]; then
-    jq -e --arg sdf "$expected_sdf" \
-      '.options.sdf | .file == $sdf
-       and .corner == "typ"
-       and .scope == "dut"
-       and ((has("entries") | not) or .entries == "all")' \
-      "$req" >/dev/null \
-      || { echo "run_functional_sdf.sh: $1: expected $expected_sdf with corner=typ, scope=dut, and all entries" >&2; exit 1; }
-  else
-    jq -e '.options | has("sdf") | not' "$req" >/dev/null \
-      || { echo "run_functional_sdf.sh: $1: zero-delay control request must omit options.sdf" >&2; exit 1; }
+    expect=(--sdf "$expected_sdf")
+    want="$expected_sdf with corner=typ, scope=dut and all entries"
   fi
+  python3 -I "$dir/make_fv_request.py" "$1" --pdk-dir "$SKY130_VARIANT_DIR" --out "$req"
+  # check_fv_annotation.py prints the reason. An annotated request must name the
+  # reviewed export and pass no compiler arguments: klt appends them after its
+  # own -T typ, so a later -T would change the delay mode behind the report.
+  python3 -I "$dir/check_fv_annotation.py" request "$req" "${expect[@]}" \
+    || { echo "run_functional_sdf.sh: $1: expected $want; klt was not run" >&2; exit 1; }
   mkdir -p "$scratch"
   local rc=0
   klt functional-verification "$req" -o "$scratch/out-$1" --format json \
@@ -100,22 +99,12 @@ run() { # $1 = case, $2 = evidence output, $3 = annotated | control, $4 = expect
   fi
   # The annotation mode, SDF file, delay corner, and scope must match the
   # request before any report is written: a corner report is only valid if
-  # environment.sdf.annotated is true with all entries and the expected SDF, corner, and
-  # scope, and the zero-delay control only if environment.sdf is null. A
-  # mismatched request is rejected, never moved into evidence/.
-  if [[ "$mode" == annotated ]]; then
-    jq -e --arg sdf "$expected_sdf" '
-      .environment.sdf.annotated == true
-      and .environment.sdf.entries == "all"
-      and (((.environment.sdf.file | if type == "object" then .path else . end) // "") | split("/") | last) == $sdf
-      and .environment.sdf.corner == "typ"
-      and .environment.sdf.scope == "dut"
-    ' "$out.tmp" >/dev/null \
-      || { echo "run_functional_sdf.sh: $1: annotation mismatch (expected annotated=true, entries=all, file=$expected_sdf, corner=typ, scope=dut)" >&2; rm -f "$out.tmp"; exit 1; }
-  else
-    jq -e '.environment.sdf == null' "$out.tmp" >/dev/null \
-      || { echo "run_functional_sdf.sh: $1: expected the zero-delay control (environment.sdf == null)" >&2; rm -f "$out.tmp"; exit 1; }
-  fi
+  # environment.sdf.annotated is true with all entries and the expected corner
+  # and scope, and names the reviewed export itself rather than a same-named
+  # file elsewhere; the zero-delay control only if environment.sdf is null. A
+  # mismatched report is rejected, never moved into evidence/.
+  python3 -I "$dir/check_fv_annotation.py" report "$out.tmp" "${expect[@]}" \
+    || { echo "run_functional_sdf.sh: $1: expected $want; the report was not published" >&2; rm -f "$out.tmp"; exit 1; }
   mv "$out.tmp" "$out"
   echo "run_functional_sdf.sh: $1 -> $out: $(jq -r '"\(.status) \(.passed_count)/\(.test_count) tests"' "$out")"
 }

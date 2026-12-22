@@ -209,7 +209,8 @@ class OneTemplateFeedsTheRunner(unittest.TestCase):
             sdf = checkout / "layout/control/sdf"
             sdf.mkdir(parents=True)
             exports = [SDF_DIR / cfg["file"] for cfg in BASE_REVISION_SDF.values()]
-            for path in (RUNNER, GENERATOR, SDF_DIR / fv.BASE_NAME, SDF_DIR / "check_sdf_exports.py", *exports):
+            checks = [SDF_DIR / "check_sdf_exports.py", SDF_DIR / "check_fv_annotation.py"]
+            for path in (RUNNER, GENERATOR, SDF_DIR / fv.BASE_NAME, *checks, *exports):
                 shutil.copy(path, sdf)
             (checkout / "sim").mkdir()
             (checkout / "sim/env.sh").write_text(f"SKY130_VARIANT_DIR={PDK_DIR}\n")
@@ -219,9 +220,12 @@ class OneTemplateFeedsTheRunner(unittest.TestCase):
             bin_dir.mkdir()
             (bin_dir / "iverilog").symlink_to(shutil.which("true"))
             klt = bin_dir / "klt"
+            # Like klt 0.9.0, report the annotated SDF by its absolute path.
             klt.write_text("""#!/bin/sh
-jq '{status: "pass", passed_count: 1, test_count: 1,
-     environment: {sdf: (.options.sdf | if . then . + {annotated: true, entries: "all"} else null end)}}' "$2"
+jq --arg dir "$(cd "$(dirname "$2")" && pwd -P)" '
+    {status: "pass", passed_count: 1, test_count: 1,
+     environment: {sdf: (.options.sdf | if . then
+         . + {file: ($dir + "/" + .file), annotated: true, entries: "all"} else null end)}}' "$2"
 """)
             klt.chmod(0o755)
             env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
