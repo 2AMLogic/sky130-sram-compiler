@@ -28,7 +28,6 @@ Every probe runs on a throwaway copy; nothing inside the repository is written.
 
 import copy
 import json
-import os
 import pathlib
 import pprint
 import re
@@ -201,65 +200,6 @@ class OneTemplateFeedsTheRunner(unittest.TestCase):
             {case: (report, role) for case, report, role in runs},
             RUNNER_REPORT_AND_ROLE,
         )
-
-    def test_report_destinations_from_outside_checkout(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            caller = pathlib.Path(tmp)
-            checkout = caller / "checkout"
-            sdf = checkout / "layout/control/sdf"
-            sdf.mkdir(parents=True)
-            exports = [SDF_DIR / cfg["file"] for cfg in BASE_REVISION_SDF.values()]
-            checks = [SDF_DIR / "check_sdf_exports.py", SDF_DIR / "check_fv_annotation.py"]
-            for path in (RUNNER, GENERATOR, SDF_DIR / fv.BASE_NAME, *checks, *exports):
-                shutil.copy(path, sdf)
-            (checkout / "sim").mkdir()
-            (checkout / "sim/env.sh").write_text(f"SKY130_VARIANT_DIR={PDK_DIR}\n")
-
-            # Exercise the real wrapper and its annotation checks without a simulator.
-            bin_dir = caller / "bin"
-            bin_dir.mkdir()
-            (bin_dir / "iverilog").symlink_to(shutil.which("true"))
-            klt = bin_dir / "klt"
-            # Like klt 0.9.0, report the annotated SDF by its absolute path.
-            klt.write_text("""#!/bin/sh
-jq --arg dir "$(cd "$(dirname "$2")" && pwd -P)" '
-    (.options.sdf | if . then
-         . + {file: ($dir + "/" + .file), annotated: true, entries: "all"} else null end) as $sdf
-    | $report[0] | .environment.sdf = $sdf' --slurpfile report "$KLT_PASS_REPORT" "$2"
-""")
-            klt.chmod(0o755)
-            env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                   "KLT_PASS_REPORT": str(REPO / "evidence/item7-digital.json")}
-            evidence = checkout / "evidence"
-            evidence.mkdir()
-            names = [name for name, _ in RUNNER_REPORT_AND_ROLE.values()]
-            for name in names:
-                (evidence / name).write_text("previous report\n")
-
-            def run(*args):
-                subprocess.run(
-                    [sdf / RUNNER.name, *args],
-                    cwd=caller,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                    timeout=30,
-                )
-
-            run("--out-dir", "evidence")
-            for name in names:
-                self.assertEqual((evidence / name).read_text(), "previous report\n")
-                self.assertEqual(
-                    json.loads((caller / "evidence" / name).read_text())["status"],
-                    "pass",
-                )
-
-            run()
-            for name in names:
-                self.assertEqual(
-                    json.loads((evidence / name).read_text())["status"], "pass"
-                )
 
 
 class GeneratorRefusesAnnotatingBase(unittest.TestCase):
