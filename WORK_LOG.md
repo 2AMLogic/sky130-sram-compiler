@@ -11,6 +11,10 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ### 2026-12-22
 
+- **PR #339**: test: reuse the SDF runner fixture for report destinations
+- **Issue #338** (closed): Reuse the controller SDF runner fixture for output-destination tests
+- **PR #314**: test: isolate first ss_n40C_1v28 SDF failure and gate annotation
+- **Issue #313** (closed): T1 item 7 — isolate the first failing controller SDF vector
 - **PR #336**: test: split bitcell record suite into three focused modules
 - **PR #335**: chore(loom): resync installed Loom to v0.20.165
 - **Issue #273** (closed): Split sim/bitcell/lib/test_record_common.py into focused sibling test modules
