@@ -271,15 +271,15 @@ class FunctionalSdfGateTest(unittest.TestCase):
 
         self.klt_log = self.root / "klt.log"
 
-    def run_script(self, mode="valid", file_shape="str", extra_args=()):
+    def run_script(self, mode="valid", file_shape="str", extra_args=(), *, cwd=None):
         env = os.environ.copy()
         env["PATH"] = f"{self.bin_dir}:{env.get('PATH', '')}"
         env["KLT_STUB_MODE"] = mode
         env["KLT_STUB_FILE_SHAPE"] = file_shape
         env["KLT_STUB_LOG"] = str(self.klt_log)
         return subprocess.run(
-            ["bash", str(self.sdf_dir / "run_functional_sdf.sh"), *extra_args],
-            cwd=self.repo,
+            [self.sdf_dir / "run_functional_sdf.sh", *extra_args],
+            cwd=self.repo if cwd is None else cwd,
             env=env,
             capture_output=True,
             text=True,
@@ -316,15 +316,19 @@ class FunctionalSdfGateTest(unittest.TestCase):
             self.sentinels["item7-digital-ss-n40C-1v28.json"],
         )
 
+    def assert_expected_reports(self, directory):
+        tt = json.loads((directory / "item7-digital.json").read_text())
+        ss = json.loads((directory / "item7-digital-ss-n40C-1v28.json").read_text())
+        zd = json.loads((directory / "item7-digital-unannotated.json").read_text())
+        self.assertEqual(tt["status"], "pass")
+        self.assertEqual(ss["status"], "fail")
+        self.assertEqual(zd["status"], "pass")
+        self.assertIsNone(zd["environment"]["sdf"])
+
     def test_valid_annotated_and_control_accepted_str(self):
         res = self.run_script("valid", "str")
         self.assertEqual(res.returncode, 0, res.stderr)
-        tt = json.loads((self.ev_dir / "item7-digital.json").read_text())
-        ss = json.loads((self.ev_dir / "item7-digital-ss-n40C-1v28.json").read_text())
-        zd = json.loads((self.ev_dir / "item7-digital-unannotated.json").read_text())
-        self.assertEqual(tt["status"], "pass")
-        self.assertEqual(ss["status"], "fail")
-        self.assertIsNone(zd["environment"]["sdf"])
+        self.assert_expected_reports(self.ev_dir)
 
     def test_incomplete_full_bench_preserves_previous_slow_report(self):
         report = json.loads((REPO / "evidence/item7-digital.json").read_text())
@@ -499,6 +503,16 @@ class FunctionalSdfGateTest(unittest.TestCase):
         for name in EVIDENCE_FILES:
             self.assertEqual((self.ev_dir / name).read_text(), self.sentinels[name])
             self.assertTrue((alt / name).is_file())
+
+    def test_report_destinations_from_outside_checkout(self):
+        res = self.run_script(extra_args=("--out-dir", "evidence"), cwd=self.root)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assert_sentinels_intact()
+        self.assert_expected_reports(self.root / "evidence")
+
+        res = self.run_script(cwd=self.root)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assert_expected_reports(self.ev_dir)
 
     def test_missing_sdf_file_on_disk_rejected_before_klt(self):
         (self.sdf_dir / "sram_ctrl.ss_n40C_1v28.sdf").unlink()
