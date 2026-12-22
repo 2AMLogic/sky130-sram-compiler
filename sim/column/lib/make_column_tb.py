@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Generate the column testbench bodies and `klt sim` requests (T1 item 9, analog partition).
 
-Usage: python3 -I sim/column/lib/make_column_tb.py [--check]
+Usage: python3 -I sim/column/lib/make_column_tb.py [--check | --list-probes {schematic,pex}]
   --check  exit 1 if a committed file differs from what would be generated (macro/sizing drift).
+  --list-probes  print the selected suite's generated probe names, one per line in run order.
 
 Every bench instantiates one *bit slice* of the compiled 256 x 32 macro (mux 4 = 64 rows x 128
 columns): 4 physical columns x 64 real `bitcell_6t` instances, one `sram_precharge` and one
@@ -28,6 +29,7 @@ Benches
 Pre-layout: no bit-line/word-line wire parasitics; the 124 other columns' word-line load is the gate
 area of their access devices (248 NMOS gates, m=248). Strobe edges are ideal 50 ps ramps.
 """
+import argparse
 import functools
 import json
 import pathlib
@@ -438,24 +440,7 @@ def transient_tb(name, **kw):
     return write_tb(int(name[-1]), **kw)
 
 
-def build():
-    benches = {name: transient_tb(name) for name in TRANSIENT}
-    save = {"col_read0": ["v(wl0)", "v(sae)", "v(dout)", "v(sbl)", "v(sblb)", "v(xc0_0.q)", "v(xc0_0.qb)"]}
-    save["col_read1"] = save["col_read0"]
-    for name, (body, meas, tmax) in benches.items():
-        files[f"tb/{name}.sp"] = body
-        keep = {"save_vectors": save[name]} if name in save else {"waveforms": False, "keep_artifacts": False}
-        files[f"requests/{name}.request.json"] = base_req(
-            f"{name}.sp", {"kind": "tran", "args": f"{TRAN_STEP} {tmax:g}n"}, meas, keep)
-        # ~2-7 min per transient unit; the cap is what the job ceiling allows at timeout_s 900
-        files[f"requests/{name}.request.json"]["batch"] = batch_block(
-            files[f"requests/{name}.request.json"], 14400)
-        files[f"requests/{name}.probe.request.json"] = probe_of(files[f"requests/{name}.request.json"])
-    # the negative control only needs the skew corners that bound write margin
-    files["requests/col_write0_nowen.request.json"]["corners"] = {
-        "process": ["tt", "fs", "sf"], "supply_v": {"vvdd": [1.62, 1.98]}, "temperature_c": [-40, 125]}
-    files["requests/col_write0_nowen.probe.request.json"] = probe_of(files["requests/col_write0_nowen.request.json"])
-    # SNM
+def build_snm():
     sweep = SNM_SWEEP
     keep = SNM_SAVE
     keep2 = {"save_vectors": ["v(in)", "v(outa)", "v(outb)"]}
@@ -481,6 +466,27 @@ def build():
         r["options"]["timeout_s"] = SNM_TIMEOUT_S
         r["batch"] = batch_block(r, 5400)
         files[f"requests/col_mc_{mode}_snm_neg.request.json"] = r
+
+
+def build():
+    # Probe listing follows generation order: read/hold SNM, then the transient sequence.
+    build_snm()
+    benches = {name: transient_tb(name) for name in TRANSIENT}
+    save = {"col_read0": ["v(wl0)", "v(sae)", "v(dout)", "v(sbl)", "v(sblb)", "v(xc0_0.q)", "v(xc0_0.qb)"]}
+    save["col_read1"] = save["col_read0"]
+    for name, (body, meas, tmax) in benches.items():
+        files[f"tb/{name}.sp"] = body
+        keep = {"save_vectors": save[name]} if name in save else {"waveforms": False, "keep_artifacts": False}
+        files[f"requests/{name}.request.json"] = base_req(
+            f"{name}.sp", {"kind": "tran", "args": f"{TRAN_STEP} {tmax:g}n"}, meas, keep)
+        # ~2-7 min per transient unit; the cap is what the job ceiling allows at timeout_s 900
+        files[f"requests/{name}.request.json"]["batch"] = batch_block(
+            files[f"requests/{name}.request.json"], 14400)
+        files[f"requests/{name}.probe.request.json"] = probe_of(files[f"requests/{name}.request.json"])
+    # the negative control only needs the skew corners that bound write margin
+    files["requests/col_write0_nowen.request.json"]["corners"] = {
+        "process": ["tt", "fs", "sf"], "supply_v": {"vvdd": [1.62, 1.98]}, "temperature_c": [-40, 125]}
+    files["requests/col_write0_nowen.probe.request.json"] = probe_of(files["requests/col_write0_nowen.request.json"])
     # PEX benches (#209): the same ladders, stimuli and controls, with the LVS-matched DUT
     # behind the one `.include` line `klt pex` swaps for the extracted netlist. Probe-only
     # (single corner, local): the post-layout corner grids are future work.
@@ -498,21 +504,34 @@ def build():
 
 
 def main():
-    argv = list(sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="check the committed files for drift")
+    mode.add_argument("--list-probes", choices=("schematic", "pex"), help="list default probes in run order")
+    args = parser.parse_args()
     build()
+    if args.list_probes:
+        directory = pathlib.PurePosixPath("requests" if args.list_probes == "schematic" else "requests/pex")
+        suffix = ".probe.request.json"
+        for rel in files:
+            path = pathlib.PurePosixPath(rel)
+            if path.parent == directory and path.name.endswith(suffix):
+                print(path.name.removesuffix(suffix))
+        return
+
     base = root / "sim/column"
     bad = 0
     for rel, content in sorted(files.items()):
         text = content if isinstance(content, str) else json.dumps(content, indent=2) + "\n"
         p = base / rel
-        if "--check" in argv:
+        if args.check:
             if not p.exists() or p.read_text() != text:
                 print(f"make_column_tb: DRIFT {rel}")
                 bad = 1
         else:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
-    if "--check" in argv:
+    if args.check:
         print("make_column_tb: " + ("drift detected" if bad else f"{len(files)} generated files current"))
         sys.exit(bad)
     print(f"make_column_tb: wrote {len(files)} files under sim/column/")

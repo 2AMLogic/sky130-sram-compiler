@@ -3,7 +3,7 @@
 
 Verifies that neither missing annotation nor mismatched SDF file, delay mode,
 or scope can produce a passing record or overwrite historical evidence, and
-that the committed request templates and SDF files stay aligned.
+that the generated requests and committed SDF files stay aligned.
 
 Usage: python3 -I layout/control/sdf/test_functional_sdf_gate.py
 """
@@ -20,13 +20,8 @@ import unittest
 REPO = pathlib.Path(__file__).resolve().parents[3]
 SDF_DIR = REPO / "layout/control/sdf"
 sys.path.insert(0, str(SDF_DIR))  # -I drops the script directory
+import make_fv_request as fv
 import replay_first_divergence as replay
-
-TEMPLATES = (
-    "fv-sdf-tt.request.json.in",
-    "fv-sdf-ss.request.json.in",
-    "fv-zero-delay-tt.request.json.in",
-)
 
 SDF_FILES = (
     "sram_ctrl.tt_025C_1v80.sdf",
@@ -200,7 +195,10 @@ class FunctionalSdfGateTest(unittest.TestCase):
         (self.repo / "sim").mkdir(parents=True)
         self.bin_dir.mkdir(parents=True)
 
-        for name in (*TEMPLATES, *SDF_FILES, "run_functional_sdf.sh", "replay_first_divergence.py", "check_sdf_exports.py"):
+        for name in (
+            fv.BASE_NAME, "make_fv_request.py", *SDF_FILES,
+            "run_functional_sdf.sh", "replay_first_divergence.py", "check_sdf_exports.py",
+        ):
             shutil.copy2(SDF_DIR / name, self.sdf_dir / name)
 
         (self.repo / "sim/env.sh").write_text(STUB_ENV)
@@ -291,13 +289,21 @@ class FunctionalSdfGateTest(unittest.TestCase):
                 self.assertNotEqual(res.returncode, 0)
                 self.assert_ss_sentinel_intact()
 
-    def test_template_entries_checked_before_klt(self):
-        tmpl = self.sdf_dir / "fv-sdf-ss.request.json.in"
-        data = json.loads(tmpl.read_text())
+    def override_generated_sdf(self, case, sdf):
+        """Run the generator with one faulty case in the scratch checkout."""
+        shutil.copy2(SDF_DIR / "make_fv_request.py", self.sdf_dir / "fixture_generator.py")
+        (self.sdf_dir / "make_fv_request.py").write_text(
+            "import runpy\n"
+            "from pathlib import Path\n"
+            "generator = runpy.run_path(str(Path(__file__).with_name('fixture_generator.py')))\n"
+            f"generator['CASES'][{case!r}] = {sdf!r}\n"
+            "raise SystemExit(generator['main']())\n"
+        )
+
+    def test_request_entries_checked_before_klt(self):
         for entries in ("interconnect", None, False, "all"):
             with self.subTest(entries=entries):
-                data["options"]["sdf"]["entries"] = entries
-                tmpl.write_text(json.dumps(data))
+                self.override_generated_sdf("fv-sdf-ss", {**fv.CASES["fv-sdf-ss"], "entries": entries})
                 res = self.run_script()
                 invoked = self.klt_log.read_text().splitlines()
                 if entries == "all":
@@ -308,22 +314,18 @@ class FunctionalSdfGateTest(unittest.TestCase):
                     self.assertNotIn(".fv-fv-sdf-ss.request.json", invoked)
                     self.assert_ss_sentinel_intact()
 
-    def test_mismatched_template_sdf_rejected_before_klt(self):
-        tmpl = self.sdf_dir / "fv-sdf-ss.request.json.in"
-        data = json.loads(tmpl.read_text())
-        data["options"]["sdf"]["file"] = "sram_ctrl.tt_025C_1v80.sdf"
-        tmpl.write_text(json.dumps(data, indent=2))
-        res = self.run_script("valid")
-        self.assertNotEqual(res.returncode, 0)
-        self.assert_ss_sentinel_intact()
-        invoked = self.klt_log.read_text().splitlines() if self.klt_log.exists() else []
-        self.assertNotIn(".fv-fv-sdf-ss.request.json", invoked)
+    def test_mismatched_generated_sdf_rejected_before_klt(self):
+        for field, value in (("file", fv.CASES["fv-sdf-tt"]["file"]), ("corner", "min"), ("scope", "wrong_scope")):
+            with self.subTest(field=field):
+                self.override_generated_sdf("fv-sdf-ss", {**fv.CASES["fv-sdf-ss"], field: value})
+                res = self.run_script()
+                self.assertEqual(res.returncode, 1)
+                self.assertIn("fv-sdf-ss: expected sram_ctrl.ss_n40C_1v28.sdf", res.stderr)
+                self.assert_ss_sentinel_intact()
+                self.assertNotIn(".fv-fv-sdf-ss.request.json", self.klt_log.read_text().splitlines())
 
-    def test_missing_template_sdf_rejected_before_klt(self):
-        tmpl = self.sdf_dir / "fv-sdf-ss.request.json.in"
-        data = json.loads(tmpl.read_text())
-        del data["options"]["sdf"]
-        tmpl.write_text(json.dumps(data, indent=2))
+    def test_missing_generated_sdf_rejected_before_klt(self):
+        self.override_generated_sdf("fv-sdf-ss", None)
         res = self.run_script("valid")
         self.assertNotEqual(res.returncode, 0)
         self.assert_ss_sentinel_intact()
@@ -343,11 +345,8 @@ class FunctionalSdfGateTest(unittest.TestCase):
             self.sentinels["item7-digital-unannotated.json"],
         )
 
-    def test_control_template_with_sdf_rejected_before_klt(self):
-        tmpl = self.sdf_dir / "fv-zero-delay-tt.request.json.in"
-        data = json.loads(tmpl.read_text())
-        data["options"]["sdf"] = {"file": "sram_ctrl.tt_025C_1v80.sdf", "corner": "typ", "scope": "dut"}
-        tmpl.write_text(json.dumps(data, indent=2))
+    def test_generated_control_with_sdf_rejected_before_klt(self):
+        self.override_generated_sdf("fv-zero-delay-tt", fv.CASES["fv-sdf-tt"])
         res = self.run_script("valid")
         self.assertNotEqual(res.returncode, 0)
         invoked = self.klt_log.read_text().splitlines() if self.klt_log.exists() else []
@@ -462,11 +461,11 @@ class ReplayGateTest(unittest.TestCase):
             self.assertFalse(replay.check_rejection("wrong_scope", 1, None, stderr, out_dir)[0])
 
 
-class CommittedTemplatesAndSdfTest(unittest.TestCase):
-    def test_templates_bind_matching_sdf_and_control(self):
-        tt = json.loads((SDF_DIR / "fv-sdf-tt.request.json.in").read_text())
-        ss = json.loads((SDF_DIR / "fv-sdf-ss.request.json.in").read_text())
-        zd = json.loads((SDF_DIR / "fv-zero-delay-tt.request.json.in").read_text())
+class GeneratedRequestsAndSdfTest(unittest.TestCase):
+    def test_requests_bind_matching_sdf_and_control(self):
+        tt = fv.build_request("fv-sdf-tt")
+        ss = fv.build_request("fv-sdf-ss")
+        zd = fv.build_request("fv-zero-delay-tt")
         self.assertEqual(
             tt["options"]["sdf"],
             {"file": "sram_ctrl.tt_025C_1v80.sdf", "corner": "typ", "scope": "dut"},

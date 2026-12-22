@@ -16,7 +16,7 @@
     },
     "10": {
       "file": "manifests/sky130-sram-compiler.item10.attest.json",
-      "content_hash": "sha256:3f0b47a46965b3d9cdfca27f300743e0a44f8fd6ca8cb0d4857b849eb800849b"
+      "content_hash": "sha256:267599e5068953dc3328bac7b27fa810d8b6526273ffddaeaf3b8527ee4f6881"
     },
     "2.analog": {
       "file": "design/compiler/evidence/item2.json",

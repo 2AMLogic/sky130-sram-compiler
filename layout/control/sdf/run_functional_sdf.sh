@@ -5,39 +5,44 @@
 # `klt functional-verification` with the post-route SDF back-annotated
 # (options.sdf), and rewrite the committed reports under evidence/:
 #
-#   fv-sdf-tt.request.json.in         tt_025C_1v80 SDF (the P&R corner;
-#                                     evidence/item7-digital.json, the file
-#                                     the manifest cites for 7.digital)
-#   fv-sdf-ss.request.json.in         ss_n40C_1v28 SDF, the worst-setup corner
-#                                     the P&R response reports
-#                                     (evidence/item7-digital-ss-n40C-1v28.json)
-#   fv-zero-delay-tt.request.json.in  negative control: the same request minus
-#                                     options.sdf -- it passes at zero delay
-#                                     with environment.sdf null, which klt
-#                                     signoff grades not_post_layout, showing
-#                                     the annotated: true evidence is
-#                                     load-bearing (evidence/item7-digital-unannotated.json)
+#   fv-sdf-tt          tt_025C_1v80 SDF (the P&R corner;
+#                      evidence/item7-digital.json, the file
+#                      the manifest cites for 7.digital)
+#   fv-sdf-ss          ss_n40C_1v28 SDF, the worst-setup corner
+#                      the P&R response reports
+#                      (evidence/item7-digital-ss-n40C-1v28.json)
+#   fv-zero-delay-tt   negative control: the same request minus
+#                      options.sdf -- it passes at zero delay
+#                      with environment.sdf null, which klt
+#                      signoff grades not_post_layout, showing
+#                      the annotated: true evidence is
+#                      load-bearing (evidence/item7-digital-unannotated.json)
+#
+# The three cases are one request: make_fv_request.py derives each from the
+# base fv.request.json.in (netlist, cell models, bench, geometry, seeds) by
+# adding that case's options.sdf, or nothing for the zero-delay control, so a
+# shared setting is edited once and the three runs cannot drift apart.
 #
 # The bench clock stays the placeholder 10 ns (#40): every result this script
 # writes is tied to that period and to the committed routed netlist; a re-route
 # under #40 regenerates the SDFs and this evidence.
 #
-# The templates are committed with an @SKY130_VARIANT_DIR@ placeholder because
+# The base is committed with an @SKY130_VARIANT_DIR@ placeholder because
 # klt functional-verification has no --pdk flag: the sky130_fd_sc_hd Verilog
 # models must be named as concrete source paths, and a committed request with
 # a host-absolute path would not be checkout-free. Each run materializes its
-# request (sed) into layout/control/sdf/.fv-*.request.json (gitignored) so the
+# request into layout/control/sdf/.fv-<case>.request.json (gitignored) so the
 # request's own relative paths (netlist, SDF, bench) resolve as committed.
 #
 # Usage: layout/control/sdf/run_functional_sdf.sh [--out-dir <dir>]
 #   Without --out-dir, rewrites evidence/item7-digital*.json in place.
-#   With --out-dir <dir>, writes reports there without replacing historical evidence.
+#   With --out-dir <dir>, writes the three reports to the specified directory.
+#   Relative destinations are resolved from the caller's working directory.
 # Needs the pinned klt (klayout-tools 0.9.0 with the functional-verification
-# extra), iverilog >= 13.0 and the PDK pinned in sim/pdk.json.
+# extra), iverilog >= 13.0, python3 and the PDK pinned in sim/pdk.json.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-cd "$repo"
 dir=layout/control/sdf
 scratch=sim/build/fv-sdf
 out_dir=evidence
@@ -47,6 +52,7 @@ while [[ $# -gt 0 ]]; do
     --out-dir)
       [[ $# -ge 2 && -n "$2" ]] || { echo "run_functional_sdf.sh: --out-dir requires a non-empty directory" >&2; exit 2; }
       out_dir="$2"
+      [[ "$out_dir" = /* ]] || out_dir="$PWD/$out_dir"
       shift 2
       ;;
     *)
@@ -56,34 +62,29 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+cd "$repo"
 for t in klt iverilog jq python3; do
   command -v "$t" >/dev/null || { echo "run_functional_sdf.sh: TOOL_MISSING: $t not on PATH" >&2; exit 1; }
 done
 # shellcheck source=../../../sim/env.sh
 source sim/env.sh >/dev/null || { echo "run_functional_sdf.sh: PDK environment refused (see env.sh error above)" >&2; exit 1; }
-
 python3 -I "$dir/check_sdf_exports.py"
 mkdir -p "$out_dir"
 
-run() { # $1 = template stem, $2 = evidence output, $3 = annotated | control, $4 = expected SDF file (annotated only)
-  local tmpl="$dir/$1.request.json.in" out="$2" mode="$3" expected_sdf="${4:-}"
-  local req="$dir/.fv-$1.request.json"
-  [[ -f "$tmpl" ]] || { echo "run_functional_sdf.sh: missing template $tmpl" >&2; exit 1; }
-  sed "s|@SKY130_VARIANT_DIR@|$SKY130_VARIANT_DIR|g" "$tmpl" > "$req"
-  local req_corner="" req_scope=""
+run() { # $1 = case, $2 = evidence output, $3 = annotated | control, $4 = expected SDF file (annotated only)
+  local req="$dir/.fv-$1.request.json" out="$2" mode="$3" expected_sdf="${4:-}"
+  python3 -I "$dir/make_fv_request.py" "$1" --pdk-dir "$SKY130_VARIANT_DIR" --out "$req"
   if [[ "$mode" == annotated ]]; then
     jq -e --arg sdf "$expected_sdf" \
       '.options.sdf | .file == $sdf
-       and (.corner | type == "string" and length > 0)
-       and (.scope | type == "string" and length > 0)
+       and .corner == "typ"
+       and .scope == "dut"
        and ((has("entries") | not) or .entries == "all")' \
       "$req" >/dev/null \
-      || { echo "run_functional_sdf.sh: $1: template must request $expected_sdf with a corner, scope, and all entries" >&2; exit 1; }
-    req_corner="$(jq -r '.options.sdf.corner' "$req")"
-    req_scope="$(jq -r '.options.sdf.scope' "$req")"
+      || { echo "run_functional_sdf.sh: $1: expected $expected_sdf with corner=typ, scope=dut, and all entries" >&2; exit 1; }
   else
-    jq -e '.options.sdf == null' "$req" >/dev/null \
-      || { echo "run_functional_sdf.sh: $1: zero-delay control template must omit options.sdf" >&2; exit 1; }
+    jq -e '.options | has("sdf") | not' "$req" >/dev/null \
+      || { echo "run_functional_sdf.sh: $1: zero-delay control request must omit options.sdf" >&2; exit 1; }
   fi
   mkdir -p "$scratch"
   local rc=0
@@ -101,16 +102,16 @@ run() { # $1 = template stem, $2 = evidence output, $3 = annotated | control, $4
   # request before any report is written: a corner report is only valid if
   # environment.sdf.annotated is true with all entries and the expected SDF, corner, and
   # scope, and the zero-delay control only if environment.sdf is null. A
-  # swapped or mis-templated request is rejected, never moved into evidence/.
+  # mismatched request is rejected, never moved into evidence/.
   if [[ "$mode" == annotated ]]; then
-    jq -e --arg sdf "$expected_sdf" --arg corner "$req_corner" --arg scope "$req_scope" '
+    jq -e --arg sdf "$expected_sdf" '
       .environment.sdf.annotated == true
       and .environment.sdf.entries == "all"
       and (((.environment.sdf.file | if type == "object" then .path else . end) // "") | split("/") | last) == $sdf
-      and .environment.sdf.corner == $corner
-      and .environment.sdf.scope == $scope
+      and .environment.sdf.corner == "typ"
+      and .environment.sdf.scope == "dut"
     ' "$out.tmp" >/dev/null \
-      || { echo "run_functional_sdf.sh: $1: annotation mismatch (expected annotated=true, entries=all, file=$expected_sdf, corner=$req_corner, scope=$req_scope)" >&2; rm -f "$out.tmp"; exit 1; }
+      || { echo "run_functional_sdf.sh: $1: annotation mismatch (expected annotated=true, entries=all, file=$expected_sdf, corner=typ, scope=dut)" >&2; rm -f "$out.tmp"; exit 1; }
   else
     jq -e '.environment.sdf == null' "$out.tmp" >/dev/null \
       || { echo "run_functional_sdf.sh: $1: expected the zero-delay control (environment.sdf == null)" >&2; rm -f "$out.tmp"; exit 1; }

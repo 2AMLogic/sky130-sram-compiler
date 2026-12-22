@@ -27,6 +27,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # -I drops the script directory
+import make_fv_request as fv
 from check_sdf_exports import require_reviewed_exports
 
 REPO = HERE.parents[2]
@@ -61,19 +62,10 @@ def matches_annotation(sdf, expected_file, *, request=False):
     )
 
 
-def build_request(template_name, pdk_variant_dir, extra_env=None, sdf_override="keep"):
-    tmpl = (HERE / template_name).read_text().replace("@SKY130_VARIANT_DIR@", pdk_variant_dir)
-    req = json.loads(tmpl)
-    req["sources"] = [str((HERE / s).resolve()) for s in req["sources"]]
+def replay_request(case, pdk_variant_dir):
+    req = fv.build_request(case, str(pathlib.Path(pdk_variant_dir).resolve()))
+    fv.anchor_inputs(req)
     req["testbench"] = {"module": "test_first_divergence", "search_path": str(HERE)}
-    if extra_env:
-        req.setdefault("env", {}).update(extra_env)
-    if sdf_override == "none":
-        req.setdefault("options", {}).pop("sdf", None)
-    elif sdf_override != "keep":
-        req.setdefault("options", {})["sdf"] = sdf_override
-    elif "sdf" in req.get("options", {}):
-        req["options"]["sdf"]["file"] = str((HERE / req["options"]["sdf"]["file"]).resolve())
     return req
 
 
@@ -146,18 +138,18 @@ def main():
     out_root.mkdir(parents=True, exist_ok=True)
 
     runs = [
-        ("ss_n40C_1v28", "fv-sdf-ss.request.json.in", "fail", 3, "sram_ctrl.ss_n40C_1v28.sdf"),
-        ("unannotated", "fv-zero-delay-tt.request.json.in", "pass", 0, None),
-        ("tt_025C_1v80", "fv-sdf-tt.request.json.in", "pass", 0, "sram_ctrl.tt_025C_1v80.sdf"),
+        ("ss_n40C_1v28", "fv-sdf-ss", "fail", 3, "sram_ctrl.ss_n40C_1v28.sdf"),
+        ("unannotated", "fv-zero-delay-tt", "pass", 0, None),
+        ("tt_025C_1v80", "fv-sdf-tt", "pass", 0, "sram_ctrl.tt_025C_1v80.sdf"),
     ]
 
     summary = {"vector": {"we": 1, "addr": "0x00", "din": "0x5a5a5a5a", "clock_ns": 10}, "replays": {}, "traces": {}, "negative_controls": {}}
     errors = []
 
-    for label, tmpl, want_status, want_rc, want_sdf in runs:
-        req = build_request(tmpl, pdk_dir)
+    for label, case, want_status, want_rc, want_sdf in runs:
+        req = replay_request(case, pdk_dir)
         if not matches_annotation(req.get("options", {}).get("sdf"), want_sdf, request=True):
-            errors.append(f"{label}: unexpected annotation in {tmpl} (expected SDF {want_sdf!r}, all entries when annotated)")
+            errors.append(f"{label}: unexpected annotation in {case} (expected SDF {want_sdf!r}, all entries when annotated)")
             continue
         rc, report, stderr = run_klt(klt_cmd, req, req_dir / f"{label}.request.json", out_root / f"replay-{label}")
         if rc != want_rc or report is None or report.get("status") != want_status:
@@ -219,7 +211,8 @@ def main():
         ("wrong_celltype", {"file": str(wrong_cell_sdf), "corner": "typ", "scope": "dut"}),
     ]
     for name, sdf_cfg in neg_cases:
-        nreq = build_request("fv-sdf-ss.request.json.in", pdk_dir, sdf_override=sdf_cfg)
+        nreq = replay_request("fv-sdf-ss", pdk_dir)
+        nreq["options"]["sdf"] = sdf_cfg
         control_dir = out_root / f"neg-{name}"
         if name == "wrong_scope":
             (control_dir / "build_icarus.log").unlink(missing_ok=True)

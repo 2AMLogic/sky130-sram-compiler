@@ -7,7 +7,7 @@ The generated region reflects the label state when the last update was prepared.
 Use its timestamp to compare the snapshot with live labels.
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-08T11:40:43Z (snapshot; compare against live labels)_
+_Generated: 2026-12-22T12:08:15Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -43,13 +43,13 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#267**: Follow-on from PR #266: make_controls_record.py and short-path Conclusion still carry run-specific literals
+- **#313**: T1 item 7 — isolate the first failing controller SDF vector
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-_None._
+- **#314**: test: isolate first ss_n40C_1v28 SDF failure and gate annotation *(held)*
 
 ## Approved (Awaiting Merge)
 
@@ -63,11 +63,12 @@ Issues carrying `loom:curated`.
 
 - **#8**: Write spec/sram-compiler.md, inheritance table and ratification request *(curated)* *(held)*
 - **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9 *(curated)* *(held)*
-- **#267**: Follow-on from PR #266: make_controls_record.py and short-path Conclusion still carry run-specific literals *(curated)*
+- **#273**: Split sim/bitcell/lib/test_record_common.py into focused sibling test modules *(curated)*
+- **#313**: T1 item 7 — isolate the first failing controller SDF vector *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-- **#273**: Split sim/bitcell/lib/test_record_common.py into focused sibling test modules *(hermit)* *(held)*
+- **#273**: Split sim/bitcell/lib/test_record_common.py into focused sibling test modules *(hermit)*
 
 ## Epics
 
@@ -83,9 +84,9 @@ _None._
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
 | In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 2 |
-| PRs awaiting review | 0 |
+| PRs awaiting review | 1 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 3 |
+| Curated | 4 |
 | Architect / Hermit proposals | 1 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
