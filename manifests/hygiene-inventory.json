@@ -19,7 +19,7 @@
     {"name": "bitcell-schematic", "argv": ["python3", "-I", "design/bitcell/gen_schematic.py", "--check"]},
     {"name": "macro-256x32-m4", "argv": ["python3", "-I", "design/compiler/sram_compile.py", "256", "32", "4", "--check", "design/compiler/macro/sram_256x32_m4.spice"]},
     {"name": "bitcell-sim-requests", "argv": ["python3", "-I", "sim/bitcell/lib/make_tb.py", "--check"]},
-    {"name": "bitcell-ladder-seam", "argv": ["python3", "-I", "sim/bitcell/lib/test_record_common.py"]},
+    {"name": "bitcell-ladder-seam", "argv": ["python3", "-I", "-m", "unittest", "discover", "-s", "sim/bitcell/lib", "-p", "test_record_*.py"]},
     {"name": "compiler-erc-spec", "argv": ["python3", "-I", "design/compiler/test_erc_spec.py"]},
     {"name": "compiler-layout", "argv": ["python3", "-I", "design/compiler/test_layout.py"]},
     {"name": "bitcell-layout", "argv": ["python3", "-I", "design/bitcell/gen_bitcell.py", "--check", "design/bitcell/bitcell_6t.gds"]},
