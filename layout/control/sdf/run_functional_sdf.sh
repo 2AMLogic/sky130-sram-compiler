@@ -68,11 +68,23 @@ for t in klt iverilog jq python3; do
 done
 # shellcheck source=../../../sim/env.sh
 source sim/env.sh >/dev/null || { echo "run_functional_sdf.sh: PDK environment refused (see env.sh error above)" >&2; exit 1; }
+python3 -I "$dir/check_sdf_exports.py"
 mkdir -p "$out_dir"
 
-run() { # $1 = case, $2 = evidence output, $3 = annotated | control
-  local req="$dir/.fv-$1.request.json" out="$2" mode="$3"
+run() { # $1 = case, $2 = evidence output, $3 = annotated | control, $4 = expected SDF file (annotated only)
+  local req="$dir/.fv-$1.request.json" out="$2" mode="$3" expected_sdf="${4:-}"
+  local -a expect=(--control)
+  local want="the zero-delay control without options.sdf"
+  if [[ "$mode" == annotated ]]; then
+    expect=(--sdf "$expected_sdf")
+    want="$expected_sdf with corner=typ, scope=dut and all entries"
+  fi
   python3 -I "$dir/make_fv_request.py" "$1" --pdk-dir "$SKY130_VARIANT_DIR" --out "$req"
+  # check_fv_annotation.py prints the reason. An annotated request must name the
+  # reviewed export and pass no compiler arguments: klt appends them after its
+  # own -T typ, so a later -T would change the delay mode behind the report.
+  python3 -I "$dir/check_fv_annotation.py" request "$req" "${expect[@]}" \
+    || { echo "run_functional_sdf.sh: $1: expected $want; klt was not run" >&2; exit 1; }
   mkdir -p "$scratch"
   local rc=0
   klt functional-verification "$req" -o "$scratch/out-$1" --format json \
@@ -85,22 +97,14 @@ run() { # $1 = case, $2 = evidence output, $3 = annotated | control
     rm -f "$out.tmp"
     exit 1
   fi
-  # The annotation mode must match the request's role before the committed
-  # report is replaced: a corner report is only evidence if environment.sdf.annotated
-  # is true, and the zero-delay control only if environment.sdf is null. A swapped
-  # or mis-templated request is rejected, never moved into evidence/. An annotated
-  # run with failing tests is still valid evidence (exit 3 above).
-  if [[ "$mode" == annotated ]]; then
-    jq -e '.environment.sdf.annotated == true' "$out.tmp" >/dev/null \
-      || { echo "run_functional_sdf.sh: $1: expected an annotated report (environment.sdf.annotated == true)" >&2; rm -f "$out.tmp"; exit 1; }
-  else
-    jq -e '.environment.sdf == null' "$out.tmp" >/dev/null \
-      || { echo "run_functional_sdf.sh: $1: expected the zero-delay control (environment.sdf == null)" >&2; rm -f "$out.tmp"; exit 1; }
-  fi
+  # Publish only after the report confirms the requested timing and contains
+  # an executed result for every controller test, even if some vectors failed.
+  python3 -I "$dir/check_fv_annotation.py" report "$out.tmp" "${expect[@]}" \
+    || { echo "run_functional_sdf.sh: $1: the report was not published" >&2; rm -f "$out.tmp"; exit 1; }
   mv "$out.tmp" "$out"
   echo "run_functional_sdf.sh: $1 -> $out: $(jq -r '"\(.status) \(.passed_count)/\(.test_count) tests"' "$out")"
 }
 
-run fv-sdf-tt          "$out_dir/item7-digital.json" annotated
-run fv-sdf-ss          "$out_dir/item7-digital-ss-n40C-1v28.json" annotated
-run fv-zero-delay-tt   "$out_dir/item7-digital-unannotated.json" control
+run fv-sdf-tt          "$out_dir/item7-digital.json"              annotated sram_ctrl.tt_025C_1v80.sdf
+run fv-sdf-ss          "$out_dir/item7-digital-ss-n40C-1v28.json" annotated sram_ctrl.ss_n40C_1v28.sdf
+run fv-zero-delay-tt   "$out_dir/item7-digital-unannotated.json"  control
