@@ -7,7 +7,7 @@ The generated region reflects the label state when the last update was prepared.
 Use its timestamp to compare the snapshot with live labels.
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-16T20:12:16Z (snapshot; compare against live labels)_
+_Generated: 2026-12-22T06:43:43Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -43,7 +43,6 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#267**: Follow-on from PR #266: make_controls_record.py and short-path Conclusion still carry run-specific literals
 - **#313**: T1 item 7 — isolate the first failing controller SDF vector
 
 ## PRs Awaiting Review
@@ -64,7 +63,6 @@ Issues carrying `loom:curated`.
 
 - **#8**: Write spec/sram-compiler.md, inheritance table and ratification request *(curated)* *(held)*
 - **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9 *(curated)* *(held)*
-- **#267**: Follow-on from PR #266: make_controls_record.py and short-path Conclusion still carry run-specific literals *(curated)*
 - **#313**: T1 item 7 — isolate the first failing controller SDF vector *(curated)*
 
 ## Proposed (Architect / Hermit)
@@ -83,11 +81,11 @@ _None._
 | Very important | 1 |
 | Important | 2 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 2 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 2 |
 | PRs awaiting review | 1 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 4 |
+| Curated | 3 |
 | Architect / Hermit proposals | 1 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
