@@ -4,7 +4,7 @@ Usage: python3 -I layout/control/sdf/check_fv_annotation.py request FILE (--sdf 
        python3 -I layout/control/sdf/check_fv_annotation.py report FILE (--sdf NAME | --control)
 
   request    a materialized `klt functional-verification` request, before klt runs
-  report     the JSON report klt printed for it, before it is published or used
+  report     the full five-test controller report, before publication
   --sdf      the reviewed export an annotated case uses (a check_sdf_exports.py name)
   --control  the zero-delay control: no options.sdf, and environment.sdf null
 
@@ -40,6 +40,13 @@ from check_sdf_exports import REVIEWED_SHA256
 
 REPO = HERE.parents[2]
 EXPECTED = {"corner": "typ", "scope": "dut", "entries": "all"}
+BENCH_TESTS = {
+    "test_sram_ctrl": {
+        "reset_state", "write_read_walk", "random_mix_vs_model",
+        "ce_ignored_while_busy", "reset_mid_access",
+    },
+    "test_first_divergence": {"first_write_vector_acceptance"},
+}
 
 
 def request_problem(request, export, request_dir):
@@ -91,12 +98,14 @@ def reported_file_problem(value, reviewed):
     return None
 
 
-def report_problem(report, export):
-    """Why `report` is not evidence for this case, or None. `export` is None for the control."""
+def annotation_problem(report, export):
+    """Why the reported SDF does not match the case, or None."""
     if not isinstance(report, dict):
         return "the report is not a JSON object"
     environment = report.get("environment")
-    sdf = environment.get("sdf") if isinstance(environment, dict) else None
+    if not isinstance(environment, dict) or "sdf" not in environment:
+        return "the report must include environment.sdf"
+    sdf = environment["sdf"]
     if export is None:
         return None if sdf is None else "the zero-delay control must report environment.sdf null"
     if not isinstance(sdf, dict):
@@ -107,6 +116,45 @@ def report_problem(report, export):
         if sdf.get(key) != want:
             return f"environment.sdf.{key} is {sdf.get(key)!r}, expected {want!r}"
     return reported_file_problem(sdf.get("file"), (HERE / export).resolve())
+
+
+def report_problem(report, export, bench="test_sram_ctrl"):
+    """Require matching annotation and one executed result per expected test."""
+    problem = annotation_problem(report, export)
+    if problem:
+        return problem
+    if report.get("testbench") != bench:
+        return f"expected testbench {bench}, got {report.get('testbench')!r}"
+    tests = report.get("tests")
+    if not isinstance(tests, list):
+        return f"{bench}: the report must include a tests array"
+
+    remaining = BENCH_TESTS[bench].copy()
+    failed = 0
+    for test in tests:
+        name = test.get("name") if isinstance(test, dict) else None
+        if not isinstance(name, str) or name not in remaining:
+            return f"{bench}: unexpected or duplicate test {name!r}"
+        status = test.get("status")
+        if status not in ("passed", "failed"):
+            return f"{bench}.{name}: expected an executed test result, got {status!r}"
+        remaining.remove(name)
+        failed += status == "failed"
+    if remaining:
+        return f"{bench}: missing tests: {', '.join(sorted(remaining))}"
+
+    expected_counts = {
+        "test_count": len(tests), "passed_count": len(tests) - failed,
+        "failed_count": failed, "skipped_count": 0,
+    }
+    for field, count in expected_counts.items():
+        actual = report.get(field)
+        if type(actual) is not int or actual != count:
+            return f"{bench}: {field} is {actual!r}, expected {count} from the test results"
+    verdict = "fail" if failed else "pass"
+    if report.get("status") != verdict:
+        return f"{bench}: status is {report.get('status')!r}, expected {verdict!r} from the test results"
+    return None
 
 
 def main(argv=None):

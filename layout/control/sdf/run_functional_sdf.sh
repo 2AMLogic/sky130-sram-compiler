@@ -97,14 +97,10 @@ run() { # $1 = case, $2 = evidence output, $3 = annotated | control, $4 = expect
     rm -f "$out.tmp"
     exit 1
   fi
-  # The annotation mode, SDF file, delay corner, and scope must match the
-  # request before any report is written: a corner report is only valid if
-  # environment.sdf.annotated is true with all entries and the expected corner
-  # and scope, and names the reviewed export itself rather than a same-named
-  # file elsewhere; the zero-delay control only if environment.sdf is null. A
-  # mismatched report is rejected, never moved into evidence/.
+  # Publish only after the report confirms the requested timing and contains
+  # an executed result for every controller test, even if some vectors failed.
   python3 -I "$dir/check_fv_annotation.py" report "$out.tmp" "${expect[@]}" \
-    || { echo "run_functional_sdf.sh: $1: expected $want; the report was not published" >&2; rm -f "$out.tmp"; exit 1; }
+    || { echo "run_functional_sdf.sh: $1: the report was not published" >&2; rm -f "$out.tmp"; exit 1; }
   mv "$out.tmp" "$out"
   echo "run_functional_sdf.sh: $1 -> $out: $(jq -r '"\(.status) \(.passed_count)/\(.test_count) tests"' "$out")"
 }

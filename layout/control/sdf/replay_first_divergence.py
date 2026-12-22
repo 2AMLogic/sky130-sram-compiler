@@ -33,12 +33,13 @@ from check_sdf_exports import require_reviewed_exports
 
 REPO = HERE.parents[2]
 DEFAULT_OUT = REPO / "sim/build/fv-sdf-first-divergence"
+BENCH = "test_first_divergence"
 
 
 def replay_request(case, pdk_variant_dir):
     req = fv.build_request(case, str(pathlib.Path(pdk_variant_dir).resolve()))
     fv.anchor_inputs(req)
-    req["testbench"] = {"module": "test_first_divergence", "search_path": str(HERE)}
+    req["testbench"] = {"module": BENCH, "search_path": str(HERE)}
     return req
 
 
@@ -126,15 +127,16 @@ def main():
             errors.append(f"{label}: {case} request rejected before klt ran: {problem}")
             continue
         rc, report, stderr = run_klt(klt_cmd, req, req_dir / f"{label}.request.json", out_root / f"replay-{label}")
-        if rc != want_rc or report is None or report.get("status") != want_status:
-            errors.append(f"{label}: got rc={rc} status={report.get('status') if report else None} (want rc={want_rc} status={want_status}); stderr={stderr[:200]}")
+        status = report.get("status") if isinstance(report, dict) else None
+        if rc != want_rc or status != want_status:
+            errors.append(f"{label}: got rc={rc} status={status} (want rc={want_rc} status={want_status}); stderr={stderr[:200]}")
             continue
-        problem = gate.report_problem(report, want_sdf)
+        problem = gate.report_problem(report, want_sdf, BENCH)
         if problem:
             errors.append(f"{label}: report rejected: {problem}")
             continue
-        sdf = report["environment"]["sdf"] if want_sdf else None
-        t0 = (report.get("tests") or [{}])[0]
+        sdf = report["environment"]["sdf"]
+        t0 = report["tests"][0]
         if label == "ss_n40C_1v28":
             msg = t0.get("error_message") or ""
             if "ready must drop on acceptance" not in msg or abs(float(t0.get("sim_time_ns", -1)) - 31.0) > 1e-6:
@@ -158,7 +160,7 @@ def main():
         if trc != 0 or not trace_report or not trace_file.is_file():
             errors.append(f"trace {label}: failed rc={trc} stderr={tstderr[:200]}")
             continue
-        problem = gate.report_problem(trace_report, want_sdf)
+        problem = gate.report_problem(trace_report, want_sdf, BENCH)
         if problem:
             errors.append(f"trace {label}: report rejected: {problem}")
             continue

@@ -223,12 +223,13 @@ class OneTemplateFeedsTheRunner(unittest.TestCase):
             # Like klt 0.9.0, report the annotated SDF by its absolute path.
             klt.write_text("""#!/bin/sh
 jq --arg dir "$(cd "$(dirname "$2")" && pwd -P)" '
-    {status: "pass", passed_count: 1, test_count: 1,
-     environment: {sdf: (.options.sdf | if . then
-         . + {file: ($dir + "/" + .file), annotated: true, entries: "all"} else null end)}}' "$2"
+    (.options.sdf | if . then
+         . + {file: ($dir + "/" + .file), annotated: true, entries: "all"} else null end) as $sdf
+    | $report[0] | .environment.sdf = $sdf' --slurpfile report "$KLT_PASS_REPORT" "$2"
 """)
             klt.chmod(0o755)
-            env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+            env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                   "KLT_PASS_REPORT": str(REPO / "evidence/item7-digital.json")}
             evidence = checkout / "evidence"
             evidence.mkdir()
             names = [name for name, _ in RUNNER_REPORT_AND_ROLE.values()]

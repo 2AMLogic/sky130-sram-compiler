@@ -220,3 +220,24 @@ host `klt 0.10.11.dev396`, whose reports name the export by repository path
 and SHA-256. Under that host build the replay's `wrong_scope` control is not
 recognised, at this commit and at the previous one: its elaboration diagnostic
 is worded differently from klt 0.9.0's, which the control matches.
+
+### Full-bench coverage and zero-delay metadata, 2026-12-22
+
+At `46a1dd9`, filtering for `reset_state` with the pinned PDK and klt 0.9.0
+published a passing slow-corner report containing only that test.
+
+```sh
+COCOTB_TEST_FILTER='reset_state$' layout/control/sdf/run_functional_sdf.sh --out-dir sim/build/filtered
+```
+
+On rerun with the new check, the command exited 1 at the typical corner,
+listed the four missing tests, and preserved all three prior reports
+byte-for-byte. With the filter unset, the full bench passed 5/5 typical,
+1/5 slow and 5/5 unannotated. The reduced slow-corner vector again failed at
+31.000 ns and `ready` fell at 33.640 ns.
+
+Removing `environment.sdf` from the passing typical report previously let it
+stand in for the zero-delay control. The runner now requires an explicit JSON
+null and preserves the previous control report if the field is absent or the
+environment is malformed. The reduced replay and its trace require the same
+metadata and an executed `first_write_vector_acceptance` result.

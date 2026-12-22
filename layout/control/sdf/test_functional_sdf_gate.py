@@ -5,7 +5,8 @@ Verifies that neither missing annotation nor mismatched SDF file, delay mode,
 or scope can produce a passing record or overwrite historical evidence, that a
 report naming a same-named SDF elsewhere and a request whose compiler arguments
 can override the delay mode are both refused, and that the generated requests
-and committed SDF files stay aligned.
+and committed SDF files stay aligned. Reports must also account for every
+expected test and explicitly identify zero-delay timing.
 
 Usage: python3 -I layout/control/sdf/test_functional_sdf_gate.py
 """
@@ -70,6 +71,13 @@ if log_path:
     with open(log_path, "a") as fh:
         fh.write(req_name + "\n")
 
+# A test can substitute the exact report returned for one request.
+override = req_path.with_name(req_name + ".report")
+if override.exists():
+    report = json.loads(override.read_text())
+    print(json.dumps(report))
+    sys.exit(3 if report["status"] == "fail" else 0)
+
 mode = os.environ.get("KLT_STUB_MODE", "valid")
 file_shape = os.environ.get("KLT_STUB_FILE_SHAPE", "str")
 REPO = pathlib.Path(__file__).resolve().parents[1] / "repo"
@@ -114,7 +122,13 @@ def make_report(status, passed, failed, sdf):
         "passed_count": passed,
         "failed_count": failed,
         "skipped_count": 0,
-        "tests": [],
+        "tests": [
+            {"name": name, "status": "passed" if index < passed else "failed"}
+            for index, name in enumerate(
+                ["reset_state", "write_read_walk", "random_mix_vs_model",
+                 "ce_ignored_while_busy", "reset_mid_access"][:passed + failed]
+            )
+        ],
         "environment": {"engine": "icarus", "sdf": sdf},
     }
 
@@ -211,7 +225,9 @@ if req_name == "ss_n40C_1v28.request.json":
     directory = OTHER_DIR if mode == "other_directory" else SDF_DIR
     sdf = {"file": sdf_file_field(SS, directory), "corner": "typ", "scope": "dut", "annotated": True}
     report = make_report("fail", 0, 1, sdf)
-    report["tests"] = [{"sim_time_ns": 31.0, "error_message": "AssertionError: ready must drop on acceptance"}]
+    report["testbench"] = "test_first_divergence"
+    report["tests"] = [{"name": "first_write_vector_acceptance", "status": "failed",
+                        "sim_time_ns": 31.0, "error_message": "AssertionError: ready must drop on acceptance"}]
     print(json.dumps(report))
     sys.exit(3)
 
@@ -309,6 +325,66 @@ class FunctionalSdfGateTest(unittest.TestCase):
         self.assertEqual(tt["status"], "pass")
         self.assertEqual(ss["status"], "fail")
         self.assertIsNone(zd["environment"]["sdf"])
+
+    def test_incomplete_full_bench_preserves_previous_slow_report(self):
+        report = json.loads((REPO / "evidence/item7-digital.json").read_text())
+        report["environment"]["sdf"]["file"] = str(self.sdf_dir / SDF_FILES[1])
+        reset, write, *others = report["tests"]
+        faults = {
+            "reset only": {"tests": [reset], "test_count": 1, "passed_count": 1},
+            "skipped": {"tests": [reset, {**write, "status": "skipped"}, *others],
+                        "skipped_count": 1, "passed_count": 4},
+            "duplicate": {"tests": [reset, reset, *others]},
+            "wrong test": {"tests": [reset, {**write, "name": "other_test"}, *others]},
+            "wrong bench": {"testbench": "test_first_divergence"},
+            "wrong count": {"passed_count": 4},
+            "wrong verdict": {"tests": [reset, {**write, "status": "failed"}, *others],
+                              "failed_count": 1, "passed_count": 4},
+        }
+        override = self.sdf_dir / ".fv-fv-sdf-ss.request.json.report"
+        for fault, changes in faults.items():
+            with self.subTest(fault=fault):
+                override.write_text(json.dumps({**report, **changes}))
+                res = self.run_script()
+                self.assertEqual(res.returncode, 1, res.stdout)
+                self.assertIn("test_sram_ctrl", res.stderr)
+                self.assert_ss_sentinel_intact()
+
+    def test_zero_delay_requires_explicit_null_and_preserves_previous_report(self):
+        name = "item7-digital-unannotated.json"
+        report = json.loads((REPO / "evidence/item7-digital.json").read_text())
+        del report["environment"]
+        for fields in ({}, {"environment": {"engine": "icarus"}}, {"environment": None}, {"environment": []}):
+            with self.subTest(fields=fields):
+                (self.sdf_dir / ".fv-fv-zero-delay-tt.request.json.report").write_text(json.dumps({**report, **fields}))
+                res = self.run_script()
+                self.assertEqual(res.returncode, 1, res.stdout)
+                self.assertIn("environment", res.stderr)
+                self.assertEqual((self.ev_dir / name).read_text(), self.sentinels[name])
+
+    def test_replay_and_trace_check_the_control_report(self):
+        out = self.root / "replay-out"
+        requests = out / "requests"
+        requests.mkdir(parents=True)
+        report = {"status": "pass", "testbench": "test_first_divergence",
+                  "test_count": 1, "passed_count": 1, "failed_count": 0, "skipped_count": 0,
+                  "tests": [{"name": "first_write_vector_acceptance", "status": "passed"}],
+                  "environment": {"sdf": None}}
+        replay_file = requests / "unannotated.request.json.report"
+        trace_file = requests / "trace-unannotated.request.json.report"
+        samples = {key: {} for key in ("t31", "t41", "t61", "t71")}
+        (out / "trace-unannotated.json").write_text(json.dumps({"events": [], "samples": samples}))
+        for target, label in ((replay_file, "replays"), (trace_file, "traces")):
+            for changes in ({"environment": {}}, {"tests": []}):
+                with self.subTest(target=target.name, changes=changes):
+                    replay_file.write_text(json.dumps(report))
+                    trace_file.write_text(json.dumps(report))
+                    target.write_text(json.dumps({**report, **changes}))
+                    res = self.run_replay()
+                    self.assertIn("unannotated: report rejected", res.stderr)
+                    summary = json.loads((out / "summary.json").read_text())
+                    self.assertNotIn("unannotated", summary[label])
+                    self.assertEqual("unannotated" in summary["replays"], target == trace_file)
 
     def test_valid_annotated_and_control_accepted_obj(self):
         res = self.run_script("valid", "obj")
@@ -559,7 +635,7 @@ class AnnotationCheckTest(unittest.TestCase):
 
     def report_problem(self, **changes):
         sdf = {"file": str(self.EXPORT), "scope": "dut", "corner": "typ", "entries": "all", "annotated": True}
-        return gate.report_problem({"environment": {"sdf": {**sdf, **changes}}}, self.NAME)
+        return gate.annotation_problem({"environment": {"sdf": {**sdf, **changes}}}, self.NAME)
 
     def assert_problem(self, text, problem):
         self.assertIsNotNone(problem, f"accepted; expected a problem naming {text!r}")
@@ -568,7 +644,7 @@ class AnnotationCheckTest(unittest.TestCase):
     def test_entries_default_only_on_requests(self):
         self.assertIsNone(self.request_problem())
         report = {"environment": {"sdf": {"file": str(self.EXPORT), "scope": "dut", "corner": "typ", "annotated": True}}}
-        self.assert_problem("environment.sdf.entries", gate.report_problem(report, self.NAME))
+        self.assert_problem("environment.sdf.entries", gate.annotation_problem(report, self.NAME))
         for entries in ("all", "interconnect", None):
             with self.subTest(entries=entries):
                 self.assertEqual(self.request_problem(sdf={"entries": entries}) is None, entries == "all")
@@ -621,10 +697,10 @@ class AnnotationCheckTest(unittest.TestCase):
 
     def test_control_is_unannotated(self):
         self.assertIsNone(gate.request_problem({"options": {}}, None, SDF_DIR))
-        self.assertIsNone(gate.report_problem({"environment": {"sdf": None}}, None))
+        self.assertIsNone(gate.annotation_problem({"environment": {"sdf": None}}, None))
         sdf = {"file": str(self.EXPORT), "scope": "dut", "corner": "typ"}
         self.assert_problem("must omit options.sdf", gate.request_problem({"options": {"sdf": sdf}}, None, SDF_DIR))
-        self.assert_problem("environment.sdf null", gate.report_problem({"environment": {"sdf": sdf}}, None))
+        self.assert_problem("environment.sdf null", gate.annotation_problem({"environment": {"sdf": sdf}}, None))
 
 
 class ReplayGateTest(unittest.TestCase):
