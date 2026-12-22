@@ -9,6 +9,12 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ## Entries
 
+### 2026-12-21
+
+- **PR #330**: docs: refresh the roadmap to 2026-12-21
+- **PR #329**: fix(sim): conclude the write-MC record on a short run
+- **Issue #267** (closed): Follow-on from PR #266: make_controls_record.py and short-path Conclusion still carry run-specific literals
+
 ### 2026-12-17
 
 - **PR #327**: Bump Repo Skills 0.26.1 -> 0.29.20
