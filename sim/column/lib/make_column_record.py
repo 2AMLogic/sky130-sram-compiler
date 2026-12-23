@@ -5,6 +5,8 @@ Usage: make_column_record.py --id <record-id> --out <record.md> --evidence <dir>
   <scratch> holds <bench>.json (the klt sim report, --format json) and <bench>/ (the `-o` artifact directory)
   for col_read0 col_read1 col_write0 col_write1 col_write0_nowen col_read_snm col_hold_snm
   col_mc_{read,hold}_snm and col_mc_{read,hold}_snm_neg.
+  Units sit directly under <bench>/ (one batch job) or under <bench>/<job-id>/ (a request split by
+  batch.max_units_per_job, as every committed grid request is): both layouts are read.
 Reports are copied gzip-compressed (host paths scrubbed) into <evidence>; the record carries tables only.
 Margin extraction reuses sim/bitcell/lib (pinned gf180-sram extractor + inscribed-square eyes()).
 """
@@ -13,6 +15,7 @@ import hashlib
 import json
 import pathlib
 import sys
+from collections import Counter
 
 here = pathlib.Path(__file__).resolve().parent
 repo = here.parents[2]
@@ -68,6 +71,64 @@ def waveform_series(path, names):
     return [p[vn.index("time")] for p in pts], {n: [p[i] for p in pts] for n, i in idx.items()}
 
 
+def shard_jobs(scratch, bench):
+    """Per-job artifact directories of a sharded batch run under `<scratch>/<bench>/`, in job-id order.
+
+    `batch.max_units_per_job` splits a grid into one fleet job per shard, and `klt sim` brings each
+    shard's units home under `<bench>/<job-id>/<unit>/`; a bench that ran as one job keeps
+    `<bench>/<unit>/` and has none of these.
+    """
+    return sorted(p for p in (scratch / bench).glob("klt-sim-*") if p.is_dir())
+
+
+def corner_dir(scratch, bench, corner_id):
+    """Artifact directory `klt sim` gave one corner: `<bench>/<corner>/` (one batch job), else
+    `<bench>/<job-id>/<corner>/` inside the shard job that ran it. A corner no directory holds
+    resolves to the one-job path, so a missing waveform fails where it is read, naming that path."""
+    one_job = scratch / bench / dirname(corner_id)
+    if not one_job.exists():
+        for job in shard_jobs(scratch, bench):
+            if (job / dirname(corner_id)).is_dir():
+                return job / dirname(corner_id)
+    return one_job
+
+
+def mc_art_dirs(scratch, bench):
+    """Artifact directories holding one Monte Carlo sample directory each: the shard jobs of a
+    sharded run, else the bench's own directory (the one-job layout)."""
+    return shard_jobs(scratch, bench) or [scratch / bench]
+
+
+def jobs_of(rep):
+    """The fleet jobs behind a report, as its provenance line states them: ``job `<id>`, <instance>`` for a
+    run that was one batch job, or every shard of a split one with its instance type. A shard that never
+    returned a block (``null`` in ``fleet[]``) is counted as lost, never skipped."""
+    remote = rep["environment"].get("remote") or {}
+    fleet = remote.get("fleet")
+    if not isinstance(fleet, list):
+        return f"job `{remote.get('job_id')}`, {remote.get('instance_type')}"
+    jobs = [f"`{e['job_id']}` ({e.get('instance_type')})" for e in fleet
+            if isinstance(e, dict) and e.get("job_id")]
+    lost = len(fleet) - len(jobs)
+    return (f"{len(jobs)} shard job{'s' if len(jobs) != 1 else ''}: " + ", ".join(jobs)
+            + (f"; {lost} lost" if lost else ""))
+
+
+def units_of(rep, request):
+    """``<n> of <requested> units in the report (<status>: <count>, ...)``. <requested> is the grid the request
+    expands to -- its process, supply and temperature axes, times its Monte Carlo sample count -- so units the
+    fleet never returned show as a shortfall here, not only as a missing row in a table below."""
+    axes = request["corners"]
+    requested = len(axes["process"]) * len(axes["supply_v"]["vvdd"]) * len(axes["temperature_c"])
+    if request.get("monte_carlo"):
+        requested *= request["monte_carlo"]["n"]
+    tally = Counter(c["status"] for c in rep["corners"] if isinstance(c.get("status"), str))
+    ranked = ("pass", "fail", "error", "inconclusive")
+    order = [s for s in ranked if s in tally] + sorted(s for s in tally if s not in ranked)
+    shown = ", ".join(f"{s}: {tally[s]}" for s in order)
+    return f"{len(rep['corners'])} of {requested} units in the report ({shown or 'no unit status'})"
+
+
 def read_rows(scratch, bench, rep):
     """Read-ladder rows [(cname, values | None)] of the already loaded report `rep`; `scratch`
     and `bench` locate the corner waveform.raw.json artifacts the t_sa column reads."""
@@ -84,7 +145,7 @@ def read_rows(scratch, bench, rep):
         i = ladder_min(ok)
         tsa = None
         if want == 1 and i is not None:
-            wf = scratch / bench / dirname(c["corner_id"]) / "waveform.raw.json"
+            wf = corner_dir(scratch, bench, c["corner_id"]) / "waveform.raw.json"
             if wf.exists():
                 t, y = waveform_series(wf, ["time", "v(sae)", "v(dout)"])
                 ts = [x * 1e9 for x in t]
@@ -126,7 +187,7 @@ def snm_rows(scratch, bench, rep):
     and `bench` locate the corner waveform.raw.json artifacts the extractor reads."""
     rows = {}
     for c in rep["corners"]:
-        d = scratch / bench / dirname(c["corner_id"])
+        d = corner_dir(scratch, bench, c["corner_id"])
         (plo, phi), (elo, ehi) = sa.snm_for(d / "waveform.raw.json", False)
         rows[cname(c)] = (min(elo, ehi), min(plo, phi))
     return rows
@@ -155,11 +216,17 @@ def main():
     # from that one load and return only the rows, so a table and its archived input can never
     # describe different reads of the same scratch file, and every table -- the write tables
     # included -- is built before the mkdir (issue #280).
-    def sha(p):
-        return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()[:16]
+    def read_request(b):
+        """One request file's parsed document and sha256, from a single read of its bytes, so the
+        two can never describe different reads of the file."""
+        data = (repo / f"sim/column/requests/{b}.request.json").read_bytes()
+        return json.loads(data), hashlib.sha256(data).hexdigest()[:16]
 
     reps = {b: load_bench(scratch, b) for b in BENCHES}
-    request_sha = {b: sha(repo / f"sim/column/requests/{b}.request.json") for b in BENCHES}
+    requests, request_sha = {}, {}
+    for b in BENCHES:
+        requests[b], request_sha[b] = read_request(b)
+    units = {b: units_of(reps[b], requests[b]) for b in BENCHES}
     r0 = read_rows(scratch, "col_read0", reps["col_read0"])
     r1 = read_rows(scratch, "col_read1", reps["col_read1"])
     rs = snm_rows(scratch, "col_read_snm", reps["col_read_snm"])
@@ -182,8 +249,8 @@ def main():
          "- backend: batch fleet; models staged from the repo-pinned PDK (`options.stage_model_inputs`)",
          "- margin extractor for the SNM benches: gf180-sram `snm_extract.py` @ `74ba8a621c9e` plus the inscribed-square `eyes()` of `sim/bitcell/lib/snm_from_artifacts.py`"]
     for b in BENCHES:
-        r = reps[b]["environment"].get("remote", {})
-        L.append(f"- {b}: job `{r.get('job_id')}`, {r.get('instance_type')}, request sha256 `{request_sha[b]}`; report `{ev.name}/{b}.report.json.gz`")
+        L.append(f"- {b}: {jobs_of(reps[b])}; {units[b]}; request sha256 `{request_sha[b]}`; "
+                 f"report `{ev.name}/{b}.report.json.gz`")
     L.append("")
 
     # ---- read access
@@ -244,7 +311,7 @@ def main():
     for b, t in (("col_mc_read_snm", "read SNM, n = 60 per point"), ("col_mc_hold_snm", "hold SNM, n = 60 per point"),
                  ("col_mc_read_snm_neg", "read SNM NEGATIVE CONTROL (mismatch sigma x6, n = 20)"),
                  ("col_mc_hold_snm_neg", "hold SNM NEGATIVE CONTROL (mismatch sigma x6, n = 20)")):
-        L += [f"### {t}", ""] + fmt_mc(mc_stats([scratch / b])) + [""]
+        L += [f"### {t}", ""] + fmt_mc(mc_stats(mc_art_dirs(scratch, b))) + [""]
 
     # ---- summary
     rmin = min(rs.items(), key=lambda kv: kv[1][0])

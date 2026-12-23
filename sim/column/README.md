@@ -29,9 +29,15 @@ fails and is named: `python3 -I sim/column/lib/test_check_probe.py`). The corner
 python3 -I sim/column/lib/make_column_tb.py          # regenerate tb/ + requests/ (--check = drift gate)
 sim/bitcell/lib/fetch_pinned.sh                      # gf180-sram snm_extract.py @ 74ba8a62, sha256 verified
 cd sim/column/requests
-klt sim col_read1.request.json --wait-for-capacity 600 -o <scratch> --format json > <scratch>/col_read1.json   # batch (see Fleet notes)
+# the 11 grids as one batch-set (see Fleet notes); each member lands in <scratch>/<bench>/ as report.json plus,
+# per shard job, klt-sim-<id>/<unit>/; two members in flight hold at most the fleet's 224-vCPU budget
+klt sim --batch-set $(ls *.request.json | grep -v '\.probe\.') --max-in-flight 2 --wait-for-capacity 600 \
+    -o <scratch> --format json > <scratch>/set.json
+for f in $(ls *.request.json | grep -v '\.probe\.'); do b=${f%.request.json}; cp <scratch>/$b/report.json <scratch>/$b.json; done
 python3 -I ../lib/make_column_record.py --id <id> --out ../records/<id>.md --evidence ../corners/<id> --scratch <scratch>
 ```
+
+The dated records of those grid runs are `records/<id>.md` with their compressed reports in `corners/<id>/`.
 
 ## Benches
 
@@ -72,13 +78,16 @@ strobes are ideal 50 ps ramps; the row decoder and strobe timing (digital partit
 
 **The client must match the fleet runner.** `klt sim` compares the runner version the fleet image's
 manifest publishes against the submitting client before any S3 write, and refuses a mismatch with
-`batch_runner_version_mismatch` under the default `batch.runner_version_check: "enforce"`. No client
-version is pinned here, because the runner's is not this repo's to declare: read it from a committed
-report's `environment.remote.runner_klt_version` (`corners/<id>/<bench>.report.json.gz`) and run that
+`batch_runner_version_mismatch` under the default `batch.runner_version_check: "enforce"` (the match is
+by major.minor). No client version is pinned here, because the runner's is not this repo's to declare:
+read it from a committed report (`corners/<id>/<bench>.report.json.gz`) and run that
 client in a throwaway environment, `uvx --from "klayout-tools==<that version>" klt sim ...`, so the
-host tool is untouched. `make_column_record.py` takes both versions out of the report the same way
-(`runner_version_of` / `klt_version_of` in `sim/bitcell/lib/record_common.py`, which report `unknown
-(not in report)` rather than guess), so a record can never name a build that did not produce it.
+host tool is untouched. Every grid request here is split by `batch.max_units_per_job`, so a report
+has no single-job `environment.remote` block: the runner build and job identity are per shard, in
+`environment.remote.fleet[]`. `make_column_record.py` takes both versions out of the report the same way
+(`runner_version_of` / `klt_version_of` in `sim/bitcell/lib/record_common.py`, which roll a split run's
+shards up and report `unknown (not in report)` rather than guess), so a record can never name a build
+that did not produce it.
 Check the chosen client's own `--report-out` support before relying on it; `--format json` on stdout
 works in every version used so far.
 

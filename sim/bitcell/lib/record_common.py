@@ -126,25 +126,61 @@ def klt_version_local():
     return _checked_output(["klt", "--version"])
 
 
+def _fleet_version(flat, remote, field):
+    """`field` of the klt build(s) behind a report, read wherever the report keeps it.
+
+    `flat` is the single-job value. A sharded batch report (`batch.max_units_per_job` splits a grid
+    into one fleet job per shard) keeps both version strings per shard only, in
+    `environment.remote.fleet[]` (`null` for a lost shard), because shards can legitimately disagree;
+    there the honest roll-up is every distinct build with the number of shards that reported it, and
+    a shard that reported none is counted, never dropped. Shards that all agree read like one job.
+    """
+    if flat:
+        return flat
+    fleet = (remote or {}).get("fleet")
+    if not isinstance(fleet, list):
+        return "unknown (not in report)"
+    seen, silent = {}, 0
+    for entry in fleet:
+        value = entry.get(field) if isinstance(entry, dict) else None
+        if value:
+            seen[value] = seen.get(value, 0) + 1
+        else:
+            silent += 1
+    if not seen:
+        return "unknown (not in report)"
+    if len(seen) == 1 and not silent:
+        return next(iter(seen))
+    rollup = ", ".join(f"{v} ({n} shard{'s' if n != 1 else ''})" for v, n in seen.items())
+    if silent:
+        rollup += f"; {silent} shard{'s' if silent != 1 else ''} reported none"
+    return rollup
+
+
 def klt_version_of(report):
-    """klt build that produced `report`, from environment.client_klt_version or environment.remote.client_klt_version.
+    """klt build that produced `report`, from environment.client_klt_version or environment.remote.client_klt_version
+    (per shard in environment.remote.fleet[] for a sharded batch run).
 
     Never invents a version: a report that carries neither field yields an explicit marker, so a record cannot
     name a klt build that did not produce it.
     """
     env = report["environment"]
-    return env.get("client_klt_version") or env.get("remote", {}).get("client_klt_version") or "unknown (not in report)"
+    remote = env.get("remote")
+    return _fleet_version(env.get("client_klt_version") or (remote or {}).get("client_klt_version"),
+                         remote, "client_klt_version")
 
 
 def runner_version_of(report):
-    """Fleet runner klt build that ran `report`, from environment.remote.runner_klt_version.
+    """Fleet runner klt build that ran `report`, from environment.remote.runner_klt_version
+    (per shard in environment.remote.fleet[] for a sharded batch run).
 
     The runner is the klt on the fleet image, not the client that submitted: `klt sim` compares the
     two before any S3 write and refuses a mismatch with `batch_runner_version_mismatch` under the
     default `batch.runner_version_check: "enforce"`. Never invents a version (a local run carries no
     `remote` block at all), so a record cannot name a fleet runner that did not produce it.
     """
-    return report["environment"].get("remote", {}).get("runner_klt_version") or "unknown (not in report)"
+    remote = report["environment"].get("remote") or {}
+    return _fleet_version(remote.get("runner_klt_version"), remote, "runner_klt_version")
 
 
 def write_ladder(c):
