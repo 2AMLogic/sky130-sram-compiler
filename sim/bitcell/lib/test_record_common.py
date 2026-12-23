@@ -345,6 +345,73 @@ class DirtyTreeIsStamped(unittest.TestCase):
         self.assertIn("stub: broken status", msg)
 
 
+class ShardedFleetVersions(unittest.TestCase):
+    """A split batch run keeps both klt version strings per shard only.
+
+    `batch.max_units_per_job` shards a grid into one fleet job per shard, and the merged report's
+    `environment.remote` then carries `fleet[]` (one block per shard, `null` for a lost shard)
+    instead of the single-job fields: a reader written against the single-job shape used to
+    answer "unknown (not in report)" for a run whose every shard had published its build. The
+    helpers read either shape, never invent a value, and never drop a shard that reported none.
+    """
+
+    MARKER = "unknown (not in report)"
+
+    @staticmethod
+    def sharded(*fleet):
+        return {"environment": {"remote": {"fleet": list(fleet),
+                                           "job_ids": [e["job_id"] for e in fleet if e],
+                                           "runner_compatibility": "match"}}}
+
+    def test_single_job_report_reads_as_before(self):
+        rep = {"environment": {"remote": {"job_id": "klt-sim-1", "instance_type": "m7i.4xlarge",
+                                          "runner_klt_version": "0.7.0", "client_klt_version": "0.7.0"}}}
+        self.assertEqual(rc.runner_version_of(rep), "0.7.0")
+        self.assertEqual(rc.klt_version_of(rep), "0.7.0")
+        self.assertEqual(rc.klt_version_of({"environment": {"client_klt_version": "0.9.1"}}), "0.9.1")
+
+    def test_report_without_the_field_is_still_the_marker(self):
+        for rep in ({"environment": {}}, {"environment": {"remote": {}}},
+                    {"environment": {"remote": {"job_id": "klt-sim-1"}}}):
+            self.assertEqual(rc.runner_version_of(rep), self.MARKER)
+            self.assertEqual(rc.klt_version_of(rep), self.MARKER)
+
+    def test_runner_version_is_never_read_from_the_client_slot(self):
+        """The runner is the fleet image's klt, not the client that submitted: the client build at the
+        top of `environment` names the submitter and is no evidence of what ran."""
+        self.assertEqual(rc.runner_version_of({"environment": {"runner_klt_version": "9.9.9"}}), self.MARKER)
+
+    def test_agreeing_shards_read_like_one_job(self):
+        rep = self.sharded(*[{"job_id": f"klt-sim-{i}", "runner_klt_version": "0.10.0",
+                              "client_klt_version": "0.10.11.dev670+ge2af956e0845"} for i in range(3)])
+        self.assertEqual(rc.runner_version_of(rep), "0.10.0")
+        self.assertEqual(rc.klt_version_of(rep), "0.10.11.dev670+ge2af956e0845")
+
+    def test_disagreeing_shards_are_counted_not_averaged(self):
+        """Shards can legitimately disagree (a fleet image rolled mid-run); the roll-up names each
+        build with the shards that reported it, in first-seen order."""
+        rep = self.sharded({"job_id": "a", "runner_klt_version": "0.10.0"},
+                           {"job_id": "b", "runner_klt_version": "0.9.0"},
+                           {"job_id": "c", "runner_klt_version": "0.10.0"})
+        self.assertEqual(rc.runner_version_of(rep), "0.10.0 (2 shards), 0.9.0 (1 shard)")
+
+    def test_a_shard_that_reported_no_version_is_counted_never_dropped(self):
+        """A lost (`null`) shard and a block without the field both lack the version: with every
+        present shard agreeing, the value is still named, beside the number that reported none."""
+        lost = self.sharded({"job_id": "a", "runner_klt_version": "0.10.0"}, None, None)
+        self.assertEqual(rc.runner_version_of(lost), "0.10.0 (1 shard); 2 shards reported none")
+        bare = self.sharded({"job_id": "a", "runner_klt_version": "0.10.0"}, {"job_id": "b"})
+        self.assertEqual(rc.runner_version_of(bare), "0.10.0 (1 shard); 1 shard reported none")
+        mixed = self.sharded({"job_id": "a", "runner_klt_version": "0.10.0"},
+                             {"job_id": "b", "runner_klt_version": "0.9.0"}, None)
+        self.assertEqual(rc.runner_version_of(mixed), "0.10.0 (1 shard), 0.9.0 (1 shard); 1 shard reported none")
+
+    def test_a_fleet_of_no_versions_is_the_marker(self):
+        self.assertEqual(rc.runner_version_of(self.sharded(None, None)), self.MARKER)
+        self.assertEqual(rc.klt_version_of(self.sharded({"job_id": "a"})), self.MARKER)
+        self.assertEqual(rc.runner_version_of(self.sharded()), self.MARKER)
+
+
 class SaveGzJsonIsByteReproducible(unittest.TestCase):
     """Issue #104: the deterministic gzip-JSON write lives in one place and is held by tests.
 
@@ -368,7 +435,8 @@ class SaveGzJsonIsByteReproducible(unittest.TestCase):
 
     def test_every_committed_artifact_replays_byte_identically(self):
         """The append-only evidence contract: committed artifacts are re-derivable from their inputs."""
-        artifacts = sorted((REPO / "sim/bitcell/corners").glob("**/*.json.gz"))
+        artifacts = sorted((REPO / "sim/bitcell/corners").glob("**/*.json.gz")) + \
+            sorted((REPO / "sim/column/corners").glob("**/*.json.gz"))
         self.assertTrue(artifacts, "fixture discovery found nothing; the glob pattern broke")
         for src in artifacts:
             with self.subTest(artifact=str(src.relative_to(REPO))):

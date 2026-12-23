@@ -491,6 +491,19 @@ class RefusesBeforeWritingEvidence(unittest.TestCase):
                 self.assert_refused(make_column_record.main, argv, ev, FileNotFoundError,
                                     requests / "col_write0.request.json")
 
+    def test_column_request_without_a_grid_writes_nothing(self):
+        """The unit count each provenance line states reads every request's corner axes: a request
+        that is not a grid refuses before any evidence lands, exactly as a missing one does."""
+        with tempfile.TemporaryDirectory() as td:
+            argv, ev, _ = self.column_argv(td, '{"corners": [], "environment": {}}')
+            repo = self.sizing_repo(td, "{}")
+            requests = repo / "sim" / "column" / "requests"
+            requests.mkdir(parents=True)
+            for b in make_column_record.BENCHES:
+                (requests / f"{b}.request.json").write_text("{}")
+            with mock.patch.object(make_column_record, "repo", repo):
+                self.assert_refused(make_column_record.main, argv, ev, KeyError)
+
 
 class ColumnRecordLoadsEachBenchOnce(unittest.TestCase):
     """Issue #280: the column writer's tables and archives derive from one read per bench.
@@ -562,6 +575,185 @@ class ColumnRecordLoadsEachBenchOnce(unittest.TestCase):
                 "- write completion not reached within 2.0 ns: [('ss/1.600V/-40C', 'write1', 0)]",
                 "- in-situ read SNM minimum 0.3100 V at ss/1.600V/-40C; hold 0.2900 V at ss/1.600V/-40C"]:
             self.assertIn(want, lines)
+
+
+class ColumnRecordStatesJobsAndUnits(unittest.TestCase):
+    """The provenance lines name what ran and how much of it: every fleet job of a split run (a
+    lost shard counted, never skipped) and `<n> of <requested> units`, <requested> being the grid
+    the request expands to. Written against the single-job `remote` block, the line used to read
+    `job `None`, None` for a split run -- which is what every committed grid request produces --
+    and nothing in the record said whether a table held every unit the request asked for.
+    """
+
+    CLIENT = "0.10.11.dev670+ge2af956e0845"
+
+    @staticmethod
+    def record_over(tmp, edit):
+        """Run the writer over column_fixture after `edit(scratch, reps)`; the record's text."""
+        argv, scratch, _, reps = column_fixture(tmp)
+        edit(scratch, reps)
+        for b, rep in reps.items():
+            (scratch / f"{b}.json").write_text(json.dumps(rep))
+        fake = subprocess.CompletedProcess([], 0, stdout="stub", stderr="")
+        with mock.patch.object(subprocess, "run", return_value=fake), \
+                mock.patch.object(make_column_record.sa, "snm_for", column_stub_snm_for), \
+                mock.patch.object(sys, "argv", argv):
+            make_column_record.main()
+        return (pathlib.Path(tmp) / "record.md").read_text()
+
+    def test_a_split_run_lists_its_shards_and_counts_a_lost_one(self):
+        """Two shards came back and one is `null`: both jobs are named with their instance type,
+        the lost one is counted, and both version roll-ups name the two reporting shards."""
+        def edit(_, reps):
+            reps["col_read0"]["environment"]["remote"] = {
+                "runner_compatibility": "unknown",
+                "fleet": [{"job_id": "klt-sim-0be83141ba90", "instance_type": "c7i.4xlarge",
+                           "runner_klt_version": "0.10.0", "client_klt_version": self.CLIENT},
+                          None,
+                          {"job_id": "klt-sim-4f9100254c52", "instance_type": "m7i.4xlarge",
+                           "runner_klt_version": "0.10.0", "client_klt_version": self.CLIENT}]}
+            for c in reps["col_read0"]["corners"]:
+                c["status"] = "pass"
+        with tempfile.TemporaryDirectory() as td:
+            text = self.record_over(td, edit)
+        self.assertIn("- col_read0: 2 shard jobs: `klt-sim-0be83141ba90` (c7i.4xlarge), "
+                      "`klt-sim-4f9100254c52` (m7i.4xlarge); 1 lost; 2 of 45 units in the report (pass: 2); "
+                      "request sha256 `", text)
+        self.assertIn(f"- klt: client {self.CLIENT} (2 shards); 1 shard reported none, "
+                      "fleet runner 0.10.0 (2 shards); 1 shard reported none", text)
+
+    def test_a_one_job_report_reads_as_before(self):
+        """The single-job line is unchanged, and a report without a `remote` block (a local run,
+        the fixture's default) still reads `job `None`, None`."""
+        def edit(_, reps):
+            reps["col_read1"]["environment"]["remote"] = {"job_id": "klt-sim-d7dda1d7acaf",
+                                                          "instance_type": "m7i.4xlarge"}
+        with tempfile.TemporaryDirectory() as td:
+            text = self.record_over(td, edit)
+        self.assertIn("- col_read1: job `klt-sim-d7dda1d7acaf`, m7i.4xlarge; 2 of 45 units in the report (no unit status); ", text)
+        self.assertIn("- col_read0: job `None`, None; 2 of 45 units in the report (no unit status); ", text)
+
+    def test_units_are_counted_against_the_requested_grid(self):
+        """45 = the read benches' 5 x 3 x 3 axes, 360 = the Monte Carlo bench's 3 x 2 x 1 x 60
+        samples: a report with fewer units than its request asks for says so."""
+        def edit(_, reps):
+            for c, status in zip(reps["col_read0"]["corners"], ("pass", "error")):
+                c["status"] = status
+        with tempfile.TemporaryDirectory() as td:
+            text = self.record_over(td, edit)
+        self.assertIn("- col_read0: job `None`, None; 2 of 45 units in the report (pass: 1, error: 1); ", text)
+        self.assertIn("- col_mc_read_snm: job `None`, None; 0 of 360 units in the report", text)
+
+
+class ColumnRecordReadsShardedBatchScratch(unittest.TestCase):
+    """The committed grids reach the writer as a sharded batch run's scratch, not as one job's.
+
+    `batch.max_units_per_job` splits every column request into one fleet job per shard (the
+    fleet's 3600 s whole-job ceiling), and `klt sim` brings each shard's artifacts home under
+    `<bench>/<job-id>/<unit>/` and reports job identity and both klt builds per shard in
+    `environment.remote.fleet[]`. The writer was built against `<bench>/<unit>/` and the
+    single-job `remote` block, so on real fleet output its Monte Carlo tables came out with
+    headings and no rows, its read and SNM rows lost their waveforms, and its provenance said
+    `job None` and `unknown (not in report)` for runs whose every shard had published its
+    identity. These tests hold the sharded reads; column_fixture writes the one-job layout.
+
+    A corner the fleet did return must read the same whichever layout it arrived in, and a
+    corner it did not return must still fail where it is read.
+    """
+
+    JOBS = ("klt-sim-0be83141ba90", "klt-sim-4f9100254c52")
+
+    @classmethod
+    def shard(cls, scratch, bench, units_per_job=1):
+        """Move `<bench>/<unit>/` into `<bench>/<klt-sim-…>/<unit>/`, one job per `units_per_job`
+        units in directory-name order."""
+        root = scratch / bench
+        for i, unit in enumerate(sorted(p for p in root.iterdir() if p.is_dir()) if root.exists() else []):
+            job = root / cls.JOBS[min(i // units_per_job, len(cls.JOBS) - 1)]
+            job.mkdir(exist_ok=True)
+            unit.rename(job / unit.name)
+
+    @staticmethod
+    def rows(scratch):
+        """The writer's read-1 and read-SNM rows over `scratch`, the extractor stubbed."""
+        with mock.patch.object(make_column_record.sa, "snm_for", column_stub_snm_for):
+            return (make_column_record.read_rows(scratch, "col_read1", make_column_record.load_bench(scratch, "col_read1")),
+                    make_column_record.snm_rows(scratch, "col_read_snm", make_column_record.load_bench(scratch, "col_read_snm")))
+
+    def test_corner_dir_prefers_the_one_job_layout_and_otherwise_finds_the_shard(self):
+        """`shard` moves the units in directory-name order, so ss_… lands in the first job and
+        tt_… in the second."""
+        with tempfile.TemporaryDirectory() as td:
+            _, scratch, _, _ = column_fixture(td)
+            one_job = scratch / "col_read_snm" / "tt_1p800V_25C"
+            self.assertEqual(make_column_record.corner_dir(scratch, "col_read_snm", "tt/1.800V/25C"), one_job)
+            self.shard(scratch, "col_read_snm")
+            self.assertFalse(one_job.exists())
+            self.assertEqual(make_column_record.corner_dir(scratch, "col_read_snm", "tt/1.800V/25C"),
+                             scratch / "col_read_snm" / self.JOBS[1] / "tt_1p800V_25C")
+            self.assertEqual(make_column_record.corner_dir(scratch, "col_read_snm", "ss/1.600V/-40C"),
+                             scratch / "col_read_snm" / self.JOBS[0] / "ss_1p600V_n40C")
+
+    def test_a_corner_no_directory_holds_still_resolves_to_the_one_job_path(self):
+        """Where the read must fail: a missing waveform raises FileNotFoundError naming the
+        one-job path exactly as before, instead of an empty glob passing as no data."""
+        with tempfile.TemporaryDirectory() as td:
+            _, scratch, _, _ = column_fixture(td)
+            self.shard(scratch, "col_read_snm")
+            rep = {"corners": [column_corner("ff", 1.98, 125, {})], "environment": {}}
+            with mock.patch.object(make_column_record.sa, "snm_for", column_stub_snm_for):
+                with self.assertRaises(FileNotFoundError) as cm:
+                    make_column_record.snm_rows(scratch, "col_read_snm", rep)
+            self.assertEqual(pathlib.Path(cm.exception.filename),
+                             scratch / "col_read_snm" / "ff_1p980V_125C" / "waveform.raw.json")
+
+    def test_read_and_snm_rows_are_the_same_whichever_layout_holds_the_waveforms(self):
+        """The one-job rows carry a t_sa read from a waveform and a stubbed SNM pair, so the
+        equality after `shard` is not vacuous."""
+        with tempfile.TemporaryDirectory() as td:
+            _, scratch, _, _ = column_fixture(td)
+            one_job = self.rows(scratch)
+            (cid, x), (_, x2) = one_job[0]
+            self.assertEqual((cid, x["dmin"], round(x["tsa"], 2)), ("tt/1.800V/25C", 0.0, 0.27))
+            self.assertIsNone(x2["tsa"])
+            self.assertEqual(one_job[1]["tt/1.800V/25C"], (0.40, 0.30))
+            for b in ("col_read0", "col_read1", "col_read_snm", "col_hold_snm"):
+                self.shard(scratch, b)
+            self.assertEqual(self.rows(scratch), one_job)
+
+    def test_monte_carlo_tables_hold_the_sharded_samples(self):
+        """Pre-change: `mc_stats` globbed `<bench>/*/waveform.raw.json`, which a sharded run
+        never matches, so all four tables printed their headings with no data rows while the
+        record read as complete. Now `n` counts every sample the shards brought home and the
+        unparseable one is an extraction failure, not a vanished sample."""
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            argv, scratch, _, _ = column_fixture(td)
+
+            def good(eye):
+                """A sample's waveform as the stub reads it; the eye SNM differs per sample, as a
+                real draw's does (identical samples would give sigma = 0)."""
+                return json.dumps({"pinned": [0.30, 0.35], "eye": [eye, 0.26]})
+            samples = {self.JOBS[0]: [("tt_mm_1p620V_125C_mc0", good(0.22)), ("tt_mm_1p620V_125C_mc1", good(0.23)),
+                                      ("tt_mm_1p620V_125C_mc2", good(0.21)), ("tt_mm_1p620V_125C_mc3", "{}")],
+                       self.JOBS[1]: [("tt_mm_1p620V_125C_mc4", good(0.24)), ("sf_mm_1p980V_125C_mc0", good(0.19)),
+                                      ("sf_mm_1p980V_125C_mc1", good(0.21)), ("sf_mm_1p980V_125C_mc2", good(0.20))]}
+            for job, units in samples.items():
+                for unit, body in units:
+                    d = scratch / "col_mc_read_snm" / job / unit
+                    d.mkdir(parents=True)
+                    (d / "waveform.raw.json").write_text(body)
+            fake = subprocess.CompletedProcess([], 0, stdout="stub", stderr="")
+            with mock.patch.object(subprocess, "run", return_value=fake), \
+                    mock.patch.object(make_column_record.sa, "snm_for", column_stub_snm_for), \
+                    mock.patch.object(sys, "argv", argv):
+                make_column_record.main()
+            table = (tmp / "record.md").read_text().split("### read SNM, n = 60 per point")[1]
+            rows = [[c.strip() for c in ln.strip("|").split("|")][:3]
+                    for ln in table.splitlines() if ln.startswith("| ")]
+            header = ["point", "n", "extract fail"]
+            self.assertEqual(rows[:4], [header, ["sf_mm_1p980V_125C", "3", "0"],
+                                        ["tt_mm_1p620V_125C", "5", "1"], header])
 
 
 if __name__ == "__main__":
