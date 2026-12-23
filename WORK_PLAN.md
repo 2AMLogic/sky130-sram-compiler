@@ -7,7 +7,7 @@ The generated region reflects the label state when the last update was prepared.
 Use its timestamp to compare the snapshot with live labels.
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-22T21:19:30Z (snapshot; compare against live labels)_
+_Generated: 2026-12-23T21:51:20Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -24,7 +24,7 @@ _None._
 
 `loom:important`; taken before unlabelled work.
 
-- **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9 *(held)*
+- **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9
 - **#40**: Follow-on from PR #39: sram_ctrl P&R timing closure (placeholder 10 ns clock, negative setup slack) *(held)*
 
 ## Ready
@@ -43,7 +43,7 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-_None._
+- **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9
 
 ## PRs Awaiting Review
 
@@ -62,7 +62,7 @@ _None._
 Issues carrying `loom:curated`.
 
 - **#8**: Write spec/sram-compiler.md, inheritance table and ratification request *(curated)* *(held)*
-- **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9 *(curated)* *(held)*
+- **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9 *(curated)*
 
 ## Proposed (Architect / Hermit)
 
@@ -80,7 +80,7 @@ _None._
 | Very important | 1 |
 | Important | 2 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 0 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 2 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
