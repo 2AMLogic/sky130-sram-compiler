@@ -11,6 +11,7 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ### 2026-12-24
 
+- **PR #343**: Bump Repo Skills 0.29.20 -> 0.29.29
 - **PR #344**: chore(loom): resync installed Loom to v0.20.176
 
 ### 2026-12-23
