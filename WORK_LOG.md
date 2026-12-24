@@ -9,6 +9,14 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ## Entries
 
+### 2026-12-24
+
+- **PR #344**: chore(loom): resync installed Loom to v0.20.176
+
+### 2026-12-23
+
+- **PR #342**: fix(column): read sharded batch output in the record writer
+
 ### 2026-12-22
 
 - **PR #339**: test: reuse the SDF runner fixture for report destinations
@@ -354,6 +362,3 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 - **Issue #24** (closed): Install the EE-key and market-key ratification reviewer trees (2am#5346 stage 2)
 
-### 2026-10-24
-
-- **PR #25**: ratification: install ee-key and market-key reviewer trees
