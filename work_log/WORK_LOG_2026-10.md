@@ -2,6 +2,9 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-24
+
+- **PR #25**: ratification: install ee-key and market-key reviewer trees
 ### 2026-10-21
 
 - **PR #23**: Bump Repo Skills 0.24.3 -> 0.24.7
