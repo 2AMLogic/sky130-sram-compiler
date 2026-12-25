@@ -7,7 +7,7 @@ The generated region reflects the label state when the last update was prepared.
 Use its timestamp to compare the snapshot with live labels.
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-24T14:00:27Z (snapshot; compare against live labels)_
+_Generated: 2026-12-25T04:45:31Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -63,6 +63,7 @@ Issues carrying `loom:curated`.
 
 - **#8**: Write spec/sram-compiler.md, inheritance table and ratification request *(curated)* *(held)*
 - **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9 *(curated)*
+- **#347**: Extend the layout generator's row decoder past 64 rows so 1024-word macros can be built *(curated)* *(held)*
 
 ## Proposed (Architect / Hermit)
 
@@ -84,7 +85,7 @@ _None._
 | Held, no other bucket | 2 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 2 |
+| Curated | 3 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
