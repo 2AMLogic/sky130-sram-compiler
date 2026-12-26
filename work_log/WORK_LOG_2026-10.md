@@ -2,6 +2,10 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-25
+
+- **Issue #24** (closed): Install the EE-key and market-key ratification reviewer trees (2am#5346 stage 2)
+
 ### 2026-10-24
 
 - **PR #25**: ratification: install ee-key and market-key reviewer trees

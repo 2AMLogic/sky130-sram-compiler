@@ -9,6 +9,14 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ## Entries
 
+### 2026-12-26
+
+- **PR #351**: chore(loom): resync installed Loom to v0.20.186
+
+### 2026-12-25
+
+- **PR #349**: chore(loom): resync installed Loom to v0.20.184
+
 ### 2026-12-24
 
 - **PR #343**: Bump Repo Skills 0.29.20 -> 0.29.29
@@ -358,8 +366,4 @@ Maintained by the Loom Guide role; entries are appended automatically.
 - **Issue #30** (closed): T1 item 2 (layout, analog): tiled 256x32 array and pitch-matched periphery GDS + LEF from the compiler
 - **Issue #32** (closed): T1 item 3 (DRC clean): klt drc on the full 256x32 macro, including the array/periphery seam
 - **Issue #43** (closed): manifests/README.md verdict count is stale (says 3 of 22; signoff record says 4)
-
-### 2026-10-25
-
-- **Issue #24** (closed): Install the EE-key and market-key ratification reviewer trees (2am#5346 stage 2)
 
