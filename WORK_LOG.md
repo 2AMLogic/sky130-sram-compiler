@@ -11,6 +11,7 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ### 2026-12-26
 
+- **PR #353**: chore(loom): resync installed Loom to v0.20.187
 - **PR #351**: chore(loom): resync installed Loom to v0.20.186
 
 ### 2026-12-25
@@ -347,23 +348,4 @@ Maintained by the Loom Guide role; entries are appended automatically.
 - **PR #37**: feat: add README Reproduce section, PDK-free hygiene CI and item 10 attestation
 - **Issue #48** (closed): Consolidate duplicated Monte Carlo testbench helpers in bitcell and column generators
 - **Issue #28** (closed): T1 item 10 (repo hygiene): README reproduction for every record, PDK-free CI, --attest 10
-
-### 2026-10-27
-
-- **PR #35**: feat: add SRAM periphery generator and compiled 256x32 macro netlist
-- **PR #36**: feat(rtl): add sram_ctrl control RTL, behavioural model and synthesized netlist
-- **PR #39**: feat(layout): add reproducible P&R flow and routed GDS for sram_ctrl control block
-- **PR #41**: docs(rtl): document strobe names and polarity at the digital/analog boundary
-- **PR #42**: feat(layout): SRAM macro layout generator and the 256x32 mux-4 GDS, LEF and item 2 evidence
-- **PR #44**: feat(verification): klt drc item 3 evidence for the 256x32 macro and control stream
-- **PR #45**: ci(signoff): fail when README verdict count disagrees with the signoff record
-- **PR #46**: feat(sim): ship column and cocotb benches, inventory and item 9 attestation
-- **PR #47**: feat(lvs): macro and control LVS scripts, negative controls, T1 item 4 evidence
-- **Issue #26** (closed): T1 item 1 (design sources, analog): periphery generator and compiled 256x32 macro netlist
-- **Issue #27** (closed): T1 item 1 (design sources, digital): control RTL, behavioural model and synthesized netlist
-- **Issue #31** (closed): T1 item 2 (layout, digital): klt place-and-route of the control block
-- **Issue #38** (closed): Document digital sram_ctrl to analog macro control-signal name/polarity mapping
-- **Issue #30** (closed): T1 item 2 (layout, analog): tiled 256x32 array and pitch-matched periphery GDS + LEF from the compiler
-- **Issue #32** (closed): T1 item 3 (DRC clean): klt drc on the full 256x32 macro, including the array/periphery seam
-- **Issue #43** (closed): manifests/README.md verdict count is stale (says 3 of 22; signoff record says 4)
 
