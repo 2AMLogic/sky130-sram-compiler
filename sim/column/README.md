@@ -29,15 +29,21 @@ fails and is named: `python3 -I sim/column/lib/test_check_probe.py`). The corner
 python3 -I sim/column/lib/make_column_tb.py          # regenerate tb/ + requests/ (--check = drift gate)
 sim/bitcell/lib/fetch_pinned.sh                      # gf180-sram snm_extract.py @ 74ba8a62, sha256 verified
 cd sim/column/requests
-# the 11 grids as one batch-set (see Fleet notes); each member lands in <scratch>/<bench>/ as report.json plus,
-# per shard job, klt-sim-<id>/<unit>/; two members in flight hold at most the fleet's 224-vCPU budget
+# the 11 grids as one batch-set (see Fleet notes) into a fresh, empty <scratch> (why: see below);
+# each member lands in <scratch>/<bench>/ as report.json plus, per shard job, klt-sim-<id>/<unit>/;
+# two members in flight hold at most the fleet's 224-vCPU budget
 klt sim --batch-set $(ls *.request.json | grep -v '\.probe\.') --max-in-flight 2 --wait-for-capacity 600 \
     -o <scratch> --format json > <scratch>/set.json
-for f in $(ls *.request.json | grep -v '\.probe\.'); do b=${f%.request.json}; cp <scratch>/$b/report.json <scratch>/$b.json; done
 python3 -I ../lib/make_column_record.py --id <id> --out ../records/<id>.md --evidence ../corners/<id> --scratch <scratch>
 ```
 
 The dated records of those grid runs are `records/<id>.md` with their compressed reports in `corners/<id>/`.
+
+The writer reads each member's `<scratch>/<bench>/report.json` in place; there is no copy step. It takes a flat
+`<scratch>/<bench>.json` first whenever one is there (a single request's `--format json` on stdout, as `run.sh`
+captures its probes, or a flat copy left by an earlier version of this recipe), so **`<scratch>` must be fresh and
+empty**: in a reused directory, a flat report from an earlier run is read in place of the new run's own, and
+nothing in the record would say so.
 
 ## Benches
 

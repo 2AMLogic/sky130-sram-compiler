@@ -2,9 +2,11 @@
 """Assemble an append-only column-bench record from collected `klt sim` runs (T1 item 9, analog).
 
 Usage: make_column_record.py --id <record-id> --out <record.md> --evidence <dir> --scratch <dir>
-  <scratch> holds <bench>.json (the klt sim report, --format json) and <bench>/ (the `-o` artifact directory)
-  for col_read0 col_read1 col_write0 col_write1 col_write0_nowen col_read_snm col_hold_snm
-  col_mc_{read,hold}_snm and col_mc_{read,hold}_snm_neg.
+  <scratch> holds each bench's klt sim report (--format json) and <bench>/ (the `-o` artifact
+  directory) for col_read0 col_read1 col_write0 col_write1 col_write0_nowen col_read_snm col_hold_snm
+  col_mc_{read,hold}_snm and col_mc_{read,hold}_snm_neg. A bench's report is read from <bench>.json
+  when that file exists, else from <bench>/report.json where `--batch-set -o <scratch>` lands it:
+  one path per bench, parsed once (report_path).
   Units sit directly under <bench>/ (one batch job) or under <bench>/<job-id>/ (a request split by
   batch.max_units_per_job, as every committed grid request is): both layouts are read.
 Reports are copied gzip-compressed (host paths scrubbed) into <evidence>; the record carries tables only.
@@ -33,8 +35,23 @@ BENCHES = ["col_read0", "col_read1", "col_write0", "col_write1", "col_write0_now
            "col_hold_snm", "col_mc_read_snm", "col_mc_hold_snm", "col_mc_read_snm_neg", "col_mc_hold_snm_neg"]
 
 
+def report_path(scratch, bench):
+    """Where bench `bench`'s `klt sim` report is read from under `scratch`: the flat `<bench>.json`
+    when one is present, else `<bench>/report.json`, the batch set's own (`klt sim --batch-set
+    -o <scratch>`), beside the member's waveform artifacts this writer already reads there.
+
+    One path per bench, chosen by presence alone and parsed once by `load_bench`: a flat report is
+    never replaced by a second read of the batch set's, so existing scratch and a single request's
+    stdout capture keep working, and in a reused scratch directory it is a flat report left by an
+    earlier run that gets read -- which is why the recipe in sim/column/README.md says the scratch
+    must be fresh (issue #357). A bench with neither refuses, naming the batch-set path.
+    """
+    flat = scratch / f"{bench}.json"
+    return flat if flat.exists() else scratch / bench / "report.json"
+
+
 def load_bench(scratch, bench):
-    return load(scratch / f"{bench}.json")
+    return load(report_path(scratch, bench))
 
 
 def meas(c):
