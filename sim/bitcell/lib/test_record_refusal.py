@@ -4,9 +4,9 @@ one-load-per-bench evidence: python3 -I sim/bitcell/lib/test_record_refusal.py
 
 Every writer must read all of its inputs before any evidence artifact lands (issues #129, #172,
 #174, #176, #280); the column writer's tables and archives must derive from one read per bench
-(#280). The column fixtures and the column path setup live here with the tests that use them; the
-PDK-free extractor stub comes from test_record_common, and the bitcell writers' own suites are
-test_record_writers.py.
+(#280), of the report where it sits, flat or in the batch set (#357). The column fixtures and the
+column path setup live here with the tests that use them; the PDK-free extractor stub comes from
+test_record_common, and the bitcell writers' own suites are test_record_writers.py.
 """
 import json
 import pathlib
@@ -34,6 +34,18 @@ import make_column_record  # noqa: E402
 
 # The two corners every populated column fixture corner set is built from (process, VDD, T).
 COLUMN_CORNERS = (("tt", 1.8, 25), ("ss", 1.6, -40))
+
+# The scratch shapes column_fixture lays a bench's report out in (issue #357): only the flat
+# `<bench>.json` a single request's `--format json` on stdout captures (the copy the grid recipe
+# used to make), only the batch set's own `<bench>/report.json`, or both.
+COLUMN_LAYOUTS = ("flat", "native", "both")
+
+
+def column_report_paths(scratch, bench, layout):
+    """Path(s) at which `layout` (one of COLUMN_LAYOUTS) holds bench `bench`'s report under
+    `scratch`, in the writer's order of choice."""
+    flat, native = scratch / f"{bench}.json", scratch / bench / "report.json"
+    return {"flat": (flat,), "native": (native,), "both": (flat, native)}[layout]
 
 
 def column_corner(proc, vdd, temp, values):
@@ -89,14 +101,14 @@ def column_stub_snm_for(path, pair):
     return tuple(wf["pinned"]), tuple(wf["eye"])
 
 
-def column_fixture(tmp):
+def column_fixture(tmp, layout="flat"):
     """A complete, populated column-bench scratch for make_column_record.py: every bench in the
     writer's ordered roster (make_column_record.BENCHES, the module-level name the writer itself
-    loads and gzips in) carries a parseable report, and the seven transient and SNM benches carry
-    two real-shaped corners each so the writer's read, write and SNM tables all hold values (the
-    four Monte Carlo benches are loaded and archived only). Returns (argv, scratch, ev, reps):
-    the writer's argv and `reps`, bench -> the fixture report both the tables and the archives
-    must derive from (issue #280).
+    loads and gzips in) carries a parseable report at each path `layout` (COLUMN_LAYOUTS) holds it,
+    and the seven transient and SNM benches carry two real-shaped corners each so the writer's read,
+    write and SNM tables all hold values (the four Monte Carlo benches are loaded and archived only).
+    Returns (argv, scratch, ev, reps): the writer's argv and `reps`, bench -> the fixture report
+    both the tables and the archives must derive from (issue #280).
 
     The corners are COLUMN_CORNERS: tt/1.800V/25C and ss/1.600V/-40C, the latter's read and
     write ladders first passing at a later trial, so d_min and w_min index into the ladder rather
@@ -107,8 +119,6 @@ def column_fixture(tmp):
     tmp = pathlib.Path(tmp)
     scratch = tmp / "scratch"
     scratch.mkdir()
-    for b in make_column_record.BENCHES:
-        (scratch / f"{b}.json").write_text('{"corners": [], "environment": {}}')
     (proc, vdd, temp), (proc2, vdd2, temp2) = COLUMN_CORNERS
     snm = {"col_read_snm": ((0.30, 0.35, 0.40, 0.45), (0.22, 0.26, 0.31, 0.36)),
            "col_hold_snm": ((0.28, 0.33, 0.37, 0.41), (0.20, 0.24, 0.29, 0.33))}
@@ -127,7 +137,9 @@ def column_fixture(tmp):
     for b in make_column_record.BENCHES:
         rep = {"corners": corners.get(b, []), "environment": {}}
         reps[b] = rep
-        (scratch / f"{b}.json").write_text(json.dumps(rep))
+        for p in column_report_paths(scratch, b, layout):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(rep))
     n = len(make_column_record.gen.READ_D)
     for b, cs in corners.items():
         for j, c in enumerate(cs):
@@ -296,19 +308,22 @@ class RefusesBeforeWritingEvidence(unittest.TestCase):
 
     def column_argv(self, tmp, missing_or_body):
         """The complete scratch except that `col_write0.json` (bench 3 of 11) holds
-        `missing_or_body` (None = absent, str = content); returns the bench's path so
-        the missing case can assert the refusal names it."""
+        `missing_or_body` (None = absent, str = content); returns the path the missing case must
+        see the refusal name: with the flat report gone, `<bench>/report.json` is the one place
+        left for the writer to look (#357)."""
         argv, scratch, ev = self.column_scratch(tmp)
         bench = scratch / "col_write0.json"
         if missing_or_body is None:
             bench.unlink()
+            bench = column_report_paths(scratch, "col_write0", "native")[0]
         else:
             bench.write_text(missing_or_body)
         return argv, ev, bench
 
     def test_column_missing_bench_writes_nothing(self):
         """The README's manual invocation against a scratch missing bench 3: pre-change leaves
-        col_read0/col_read1 gzips behind."""
+        col_read0/col_read1 gzips behind. No flat report, so the refusal names the batch set's
+        own path."""
         with tempfile.TemporaryDirectory() as td:
             argv, ev, missing = self.column_argv(td, None)
             self.assert_refused(make_column_record.main, argv, ev, FileNotFoundError, missing)
@@ -317,6 +332,31 @@ class RefusesBeforeWritingEvidence(unittest.TestCase):
         """A truncated bench report (present but malformed) refuses the same way."""
         with tempfile.TemporaryDirectory() as td:
             argv, ev, _ = self.column_argv(td, "{")
+            self.assert_refused(make_column_record.main, argv, ev, json.JSONDecodeError)
+
+    def test_column_missing_native_report_writes_nothing(self):
+        """Issue #357: a batch-set member whose `<bench>/report.json` never came home, and no flat
+        copy either, refuses naming that path before any evidence lands."""
+        with tempfile.TemporaryDirectory() as td:
+            argv, scratch, ev, _ = column_fixture(td, "native")
+            missing = column_report_paths(scratch, "col_write0", "native")[0]
+            missing.unlink()
+            self.assert_refused(make_column_record.main, argv, ev, FileNotFoundError, missing)
+
+    def test_column_unparseable_native_report_writes_nothing(self):
+        """A truncated `<bench>/report.json` (present but malformed) refuses the same way."""
+        with tempfile.TemporaryDirectory() as td:
+            argv, scratch, ev, _ = column_fixture(td, "native")
+            column_report_paths(scratch, "col_write0", "native")[0].write_text("{")
+            self.assert_refused(make_column_record.main, argv, ev, json.JSONDecodeError)
+
+    def test_column_unparseable_flat_report_does_not_fall_back(self):
+        """Both present: the flat report is the one parsed (#357), so a truncated one refuses
+        although a well-formed `<bench>/report.json` sits beside it -- the choice is made by
+        presence, and no second read rescues a bad flat report."""
+        with tempfile.TemporaryDirectory() as td:
+            argv, scratch, ev, _ = column_fixture(td, "both")
+            (scratch / "col_write0.json").write_text("{")
             self.assert_refused(make_column_record.main, argv, ev, json.JSONDecodeError)
 
     def column_snm_argv(self, tmp, wf_body):
@@ -575,6 +615,62 @@ class ColumnRecordLoadsEachBenchOnce(unittest.TestCase):
                 "- write completion not reached within 2.0 ns: [('ss/1.600V/-40C', 'write1', 0)]",
                 "- in-situ read SNM minimum 0.3100 V at ss/1.600V/-40C; hold 0.2900 V at ss/1.600V/-40C"]:
             self.assertIn(want, lines)
+
+
+class ColumnRecordReadsBatchSetReportsInPlace(unittest.TestCase):
+    """Issue #357: the writer reads each bench's `klt sim` report where it already sits.
+
+    `klt sim --batch-set -o <scratch>` lands every member's report at `<scratch>/<bench>/report.json`,
+    beside the member's waveform artifacts, but the writer opened only a flat `<scratch>/<bench>.json`,
+    so the grid recipe copied eleven reports into that shape before invoking it: eleven more files to
+    stage and refresh after a retry, and in reused scratch a flat report from an earlier run could
+    outlive a failed copy. The writer now selects one path per bench -- the flat one when present (a
+    single request's stdout capture and existing scratch keep working), else the batch set's own --
+    and parses it once, before any evidence lands. The refusals are in RefusesBeforeWritingEvidence:
+    a missing or malformed `<bench>/report.json`, and no fallback from a malformed flat report to a
+    well-formed one beside it.
+    """
+
+    def write(self, layout, damage=None):
+        """Run the writer over column_fixture(tmp, layout) after `damage(scratch)`, the SNM
+        extraction stubbed and every report load counted. Returns what it wrote, as (record bytes,
+        {archive name: bytes}, [loaded path, relative to scratch]): none of it names the temporary
+        directory, so runs over different layouts compare byte for byte."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        argv, scratch, ev, _ = column_fixture(tmp.name, layout)
+        if damage is not None:
+            damage(scratch)
+        fake = subprocess.CompletedProcess([], 0, stdout="stub", stderr="")
+        with mock.patch.object(subprocess, "run", return_value=fake), \
+                mock.patch.object(make_column_record.sa, "snm_for", column_stub_snm_for), \
+                mock.patch.object(make_column_record, "load", wraps=rc.load) as loads, \
+                mock.patch.object(sys, "argv", argv):
+            make_column_record.main()
+        return ((pathlib.Path(tmp.name) / "record.md").read_bytes(),
+                {p.name: p.read_bytes() for p in sorted(ev.iterdir())},
+                [str(pathlib.Path(c.args[0]).relative_to(scratch)) for c in loads.call_args_list])
+
+    def test_flat_native_and_both_present_write_the_same_record(self):
+        """The Markdown record and the eleven archives are byte-identical whichever layout holds the
+        reports, and each bench is loaded exactly once, in roster order: from `<bench>.json`
+        wherever there is one, else from `<bench>/report.json`."""
+        out = {layout: self.write(layout) for layout in COLUMN_LAYOUTS}
+        for layout in ("native", "both"):
+            self.assertEqual(out[layout][:2], out["flat"][:2], layout)
+        self.assertEqual(sorted(out["flat"][1]),
+                         sorted(f"{b}.report.json.gz" for b in make_column_record.BENCHES))
+        self.assertEqual(out["flat"][2], [f"{b}.json" for b in make_column_record.BENCHES])
+        self.assertEqual(out["both"][2], [f"{b}.json" for b in make_column_record.BENCHES])
+        self.assertEqual(out["native"][2], [f"{b}/report.json" for b in make_column_record.BENCHES])
+
+    def test_a_batch_set_report_beside_a_flat_one_is_never_opened(self):
+        """Both present: the flat report is the bench's input and `<bench>/report.json` is not
+        read, so a truncated one there changes nothing -- the record, the archives and the loads
+        are those of the clean run."""
+        clean = self.write("both")
+        truncated = self.write("both", lambda s: (s / "col_write0" / "report.json").write_text("{"))
+        self.assertEqual(truncated, clean)
 
 
 class ColumnRecordStatesJobsAndUnits(unittest.TestCase):

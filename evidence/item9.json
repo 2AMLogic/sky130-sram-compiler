@@ -269,7 +269,7 @@
         "role": "testbench",
         "path": "sim/column/README.md",
         "passed": true,
-        "content_hash": "sha256:c12df456f5abf71a3add543d30ebd5534632ff29edebc98506d702ebdb0fb3d1"
+        "content_hash": "sha256:224d61067f58dc59a8cf6a1a09d097d9b8217efe578050e7549589e82c208388"
       },
       {
         "check": "present",
@@ -290,7 +290,7 @@
         "role": "testbench",
         "path": "sim/column/lib/make_column_record.py",
         "passed": true,
-        "content_hash": "sha256:ea4b12de01a8c65f93646990b62640847e223b7d9a645003a6f86a79e555ed81"
+        "content_hash": "sha256:02830319ddb6707a2d5a6fde5d95c61027d09c04982f5788a0e1a72129f2d2bd"
       },
       {
         "check": "present",
