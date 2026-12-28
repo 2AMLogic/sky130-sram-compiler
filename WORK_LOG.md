@@ -9,6 +9,16 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ## Entries
 
+### 2026-12-28
+
+- **PR #359**: chore(loom): resync installed Loom to v0.20.196
+
+### 2026-12-27
+
+- **PR #358**: fix(column): read batch-set reports in place in the record writer
+- **PR #356**: chore(loom): resync installed Loom to v0.20.193
+- **Issue #357** (closed): Read column batch-set reports in place
+
 ### 2026-12-26
 
 - **PR #353**: chore(loom): resync installed Loom to v0.20.187
