@@ -9,6 +9,12 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ## Entries
 
+### 2026-12-29
+
+- **PR #364**: chore(loom): resync installed Loom to v0.20.203
+- **PR #362**: chore(loom): resync installed Loom to v0.20.200
+- **PR #361**: chore(loom): resync installed Loom to v0.20.199
+
 ### 2026-12-28
 
 - **PR #359**: chore(loom): resync installed Loom to v0.20.196
