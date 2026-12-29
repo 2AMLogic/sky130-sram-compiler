@@ -7,7 +7,7 @@ The generated region reflects the label state when the last update was prepared.
 Use its timestamp to compare the snapshot with live labels.
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-28T22:47:10Z (snapshot; compare against live labels)_
+_Generated: 2026-12-29T23:41:32Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -24,7 +24,7 @@ _None._
 
 `loom:important`; taken before unlabelled work.
 
-- **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9
+- **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9 *(held)*
 - **#40**: Follow-on from PR #39: sram_ctrl P&R timing closure (placeholder 10 ns clock, negative setup slack) *(held)*
 
 ## Ready
@@ -37,7 +37,7 @@ _None._
 
 `loom:issue` issues an open linked PR already holds — native admission would refuse them (`OPEN_PR`); listed with the PR and its stage, not counted above.
 
-_None._
+- **#8**: Write spec/sram-compiler.md, inheritance table and ratification request — open PR #12 (held)
 
 ## In Progress
 
@@ -62,12 +62,14 @@ _None._
 Issues carrying `loom:curated`.
 
 - **#8**: Write spec/sram-compiler.md, inheritance table and ratification request *(curated)*
-- **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9 *(curated)*
+- **#29**: T1 item 9 (testbenches shipped): array access/write benches, control cocotb bench and --attest 9 *(curated)* *(held)*
 - **#347**: Extend the layout generator's row decoder past 64 rows so 1024-word macros can be built *(curated)* *(held)*
+- **#363**: Assign a host-native Builder to resume the column grid campaign in #29 *(curated)* *(held)*
 
 ## Proposed (Architect / Hermit)
 
 - **#354**: Pass PEX measurements directly to the column probe validator *(hermit)* *(held)*
+- **#365**: Finish rendering the column grid record before writing its archives *(hermit)*
 
 ## Epics
 
@@ -85,7 +87,7 @@ _None._
 | Held, no other bucket | 2 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 3 |
-| Architect / Hermit proposals | 1 |
+| Curated | 4 |
+| Architect / Hermit proposals | 2 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
