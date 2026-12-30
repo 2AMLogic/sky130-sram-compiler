@@ -3,16 +3,10 @@
 
 Usage: check_pex_probe.py <bench> <klt-pex-report.json> [request.json]
 
-`klt pex` reports per-corner values only inside delta[] rows (schematic_value /
-extracted_value), so this rebuilds the klt-sim-shaped report check_probe.check()
-takes -- one per side -- from the envelope itself and runs the very same checks
-on both in-process: the schematic leg must show the bench behaviour on the
-pre-layout netlist, the extracted leg on the parasitic-annotated one. Exit 0 =
-both legs as expected; 1 = not (either leg, named); 2 = the report does not carry
-the per-side evidence (nothing simulated, or no delta rows for the bench).
-
-Per-side execution is confirmed from the report's own testbenches[].sides blocks
-(produced_value, diagnostics), never from a wrapper's summary line (#219 caveat).
+For each side, confirm execution from testbenches[].sides, then pass that side's
+measurements from the matching delta[] rows to the shared ladder checks. The
+schematic and extracted legs must both show the behaviour their bench tests.
+Exit 0 if both legs pass, 1 if either fails, or 2 for missing CLI arguments.
 """
 import json
 import os
@@ -24,8 +18,8 @@ sys.path.insert(0, HERE)
 import check_probe  # noqa: E402
 
 
-def leg_report(r, bench, side, vdd):
-    """A klt-sim-shaped report for one side, or an error string."""
+def leg_measurements(r, bench, side):
+    """Return (values, None) for one simulated side or (None, reason) if its evidence is missing."""
     tb = next((t for t in r["testbenches"]
                if os.path.basename(t["request"]["path"]).startswith(f"{bench}.")), None)
     if tb is None:
@@ -56,9 +50,7 @@ def leg_report(r, bench, side, vdd):
             values[name] = v
     if not values:
         return None, f"no {side} delta values for {bench} at {corner_id}"
-    return {"status": "pass", "corners": [{"supply_v": {"vvdd": vdd},
-                                           "measurements": [{"name": k, "value": v}
-                                                            for k, v in sorted(values.items())]}]}, None
+    return values, None
 
 
 def main():
@@ -74,15 +66,15 @@ def main():
     r = json.load(open(path))
     rc = 0
     for side in ("schematic", "extracted"):
-        rep, err = leg_report(r, bench, side, vdd)
-        if rep is None:
+        values, err = leg_measurements(r, bench, side)
+        if values is None:
             print(f"check_pex_probe: {bench}: {err}")
             rc = 1
             continue
         # a structural refusal (a requested sample missing, ...) is reported like a ladder
         # verdict, side-labelled, or the missing-sample name is lost (#227)
         try:
-            ok, msg = check_probe.check(bench, rep, requested)
+            ok, msg = check_probe.check_measurements(bench, vdd, values, requested)
         except check_probe.Refusal as e:
             ok, msg = False, str(e)
         print(f"[{side}] " + msg)
