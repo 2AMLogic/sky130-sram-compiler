@@ -276,14 +276,14 @@
         "role": "testbench",
         "path": "sim/column/lib/check_pex_probe.py",
         "passed": true,
-        "content_hash": "sha256:d2dc6c2e9158bcceaf6ad86e9a8246453d8b62fd54ea38e81047d00f15b7aec0"
+        "content_hash": "sha256:8fce18be59644bfb3424d233f1f8f5573bd2dd93e6d05d8a07d92c7b826c918e"
       },
       {
         "check": "present",
         "role": "testbench",
         "path": "sim/column/lib/check_probe.py",
         "passed": true,
-        "content_hash": "sha256:f4dc21a125a988e6a6996ae34ffebe2e5ebc7fbcb64aebeff6f4a2e0a7e62de4"
+        "content_hash": "sha256:46f920791c0d3c40b46a7d15fb268b1fcd405be05ac6b7d7b0778c8dd02aa41b"
       },
       {
         "check": "present",

@@ -10,8 +10,8 @@ A probe that merely ran proves little: each ladder bench must show BOTH a failin
 broken stimulus that makes every trial pass or fail is caught), and the negative control must never flip.
 Exit 0 = as expected, 1 = not.
 
-check() is the shared validation: it takes the already-loaded report and the requested sample names, so
-check_pex_probe.py runs the very same checks on each leg of a `klt pex` report in-process.
+check_measurements() applies the same ladder checks to the schematic measurements
+and to each side of a `klt pex` report.
 """
 import json
 import os
@@ -24,24 +24,25 @@ class Refusal(Exception):
 
 
 def check(bench, r, requested):
-    """Ladder-check one loaded klt-sim-shaped single-corner report `r` for `bench`.
-
-    Returns (ok, verdict line). Raises Refusal when the report cannot be checked at all; the caller owns
-    the stream and the exit status.
-    """
+    """Validate a loaded klt sim report and check its single corner's measurements."""
     if r["status"] != "pass" or len(r["corners"]) != 1:
         raise Refusal(f"check_probe: {bench}: klt sim status {r['status']!r}, {len(r['corners'])} corner(s)")
     c = r["corners"][0]
     vdd = c["supply_v"]["vvdd"]
-    m = {x["name"]: x["value"] for x in c["measurements"]}
-    missing = [k for k in requested if k not in m]
+    values = {x["name"]: x["value"] for x in c["measurements"]}
+    return check_measurements(bench, vdd, values, requested)
+
+
+def check_measurements(bench, vdd, values, requested):
+    """Return (ok, verdict line) for one name-to-value map, or raise Refusal if it cannot be checked."""
+    missing = [k for k in requested if k not in values]
     if not requested or missing:
         raise Refusal(f"check_probe: {bench}: requested sample(s) missing from the report: {missing or 'request lists none'}")
-    if any(v is None for v in m.values()):
-        raise Refusal(f"check_probe: {bench}: measurement(s) without value: {[k for k, v in m.items() if v is None]}")
+    if any(v is None for v in values.values()):
+        raise Refusal(f"check_probe: {bench}: measurement(s) without value: {[k for k, v in values.items() if v is None]}")
 
     def ladder(prefix):
-        return [m[k] for k in sorted(m) if k.startswith(prefix) and k[len(prefix):].isdigit()]
+        return [values[k] for k in sorted(values) if k.startswith(prefix) and k[len(prefix):].isdigit()]
 
     ok, why = True, ""
     if bench in ("col_read0", "col_read1"):
@@ -70,12 +71,12 @@ def check(bench, r, requested):
             if not all(x == want for x in q[-3:]):
                 ok, why = False, "the longest write pulses do not write the cell"
     elif bench in ("col_read_snm", "col_hold_snm"):
-        v = m["vtrip"]
+        v = values["vtrip"]
         if not 0.2 < v < 0.7:
             ok, why = False, f"half-cell trip point {v:.3f} V is implausible"
     else:
         raise Refusal(f"check_probe: unknown bench {bench}")
-    if "hs1" in m and not (m["hs1"] > 0.8 * vdd or m["hs1"] < 0.2 * vdd) :
+    if "hs1" in values and not (values["hs1"] > 0.8 * vdd or values["hs1"] < 0.2 * vdd):
         ok, why = False, "half-selected cell left a rail"
     return ok, f"check_probe: {bench}: {'OK' if ok else 'FAIL: ' + why}"
 
