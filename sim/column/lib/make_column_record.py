@@ -225,14 +225,8 @@ def main():
     # artifact lands, not after the evidence .json.gz files are on disk.
     git = git_short_sha(repo)
     scratch, ev = pathlib.Path(a.scratch), pathlib.Path(a.evidence)
-    # Every input -- report, repo-tracked constant, and per-corner waveform.raw.json artifact
-    # alike (the SNM benches' via snm_rows, the read benches' via read_rows) -- is read before
-    # the evidence directory is created (issues #129, #172 and #174): a missing or unparseable
-    # one must refuse before any artifact lands, not after earlier benches' .json.gz files are
-    # already on disk. Loads first, mkdir second, writes third. The row helpers take the reports
-    # from that one load and return only the rows, so a table and its archived input can never
-    # describe different reads of the same scratch file, and every table -- the write tables
-    # included -- is built before the mkdir (issue #280).
+    # Use the same loaded reports for the tables and their archives. Finish rendering the
+    # record, including the waveform-derived tables, before creating either output.
     def read_request(b):
         """One request file's parsed document and sha256, from a single read of its bytes, so the
         two can never describe different reads of the file."""
@@ -251,9 +245,6 @@ def main():
     w0 = write_rows(reps["col_write0"], 0)
     w1 = write_rows(reps["col_write1"], 1)
     nw = write_rows(reps["col_write0_nowen"], 0)
-    ev.mkdir(parents=True, exist_ok=True)
-    for b in BENCHES:
-        save_gz_json(ev / f"{b}.report.json.gz", reps[b])
 
     L = [f"# Column bench record {a.id} ({git})", "",
          "Issue: 2AMLogic/sky130-sram-compiler#29 (T1 item 9, analog partition). Append-only: add a new dated record, never edit this one.", "",
@@ -351,8 +342,13 @@ def main():
           f"with `uvx --from \"klayout-tools==<that runner version>\" klt sim ...` (a throwaway environment, so the host tool is "
           f"untouched), and check the client's own `--report-out` support before relying on it.",
           ""]
+    record = "\n".join(L) + "\n"
+
+    ev.mkdir(parents=True, exist_ok=True)
+    for b in BENCHES:
+        save_gz_json(ev / f"{b}.report.json.gz", reps[b])
     pathlib.Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-    pathlib.Path(a.out).write_text("\n".join(L) + "\n")
+    pathlib.Path(a.out).write_text(record)
     print("wrote", a.out)
 
 
