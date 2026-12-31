@@ -389,6 +389,21 @@ class RefusesBeforeWritingEvidence(unittest.TestCase):
             argv, ev, _ = self.column_snm_argv(td, "{")
             self.assert_refused(make_column_record.main, argv, ev, json.JSONDecodeError)
 
+    def test_column_missing_matching_hold_corner_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            argv, scratch, ev, reps = column_fixture(td)
+            hold = reps["col_hold_snm"]
+            missing = hold["corners"].pop()["corner_id"]
+            (scratch / "col_hold_snm.json").write_text(json.dumps(hold))
+
+            self.stub_provenance()
+            with mock.patch.object(make_column_record.sa, "snm_for", column_stub_snm_for), \
+                    mock.patch.object(sys, "argv", argv), self.assertRaises(KeyError) as raised:
+                make_column_record.main()
+            self.assertEqual(raised.exception.args, (missing,))
+            self.assertFalse(ev.exists(), "refusal created the evidence directory")
+            self.assertFalse((pathlib.Path(td) / "record.md").exists(), "refusal wrote the record")
+
     def column_read1_argv(self, tmp, wf_body):
         """The complete scratch with `col_read1`'s report replaced by one carrying a single
         corner with a full passing read-1 measurement set over `gen.READ_D` (so
