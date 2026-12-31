@@ -9,6 +9,16 @@ Maintained by the Loom Guide role; entries are appended automatically.
 
 ## Entries
 
+### 2026-12-31
+
+- **PR #368**: fix(column): render the grid record before writing evidence
+- **Issue #365** (closed): Finish rendering the column grid record before writing its archives
+
+### 2026-12-30
+
+- **PR #367**: refactor(column): validate PEX probe measurements directly
+- **Issue #354** (closed): Pass PEX measurements directly to the column probe validator
+
 ### 2026-12-29
 
 - **PR #364**: chore(loom): resync installed Loom to v0.20.203
@@ -357,11 +367,4 @@ Maintained by the Loom Guide role; entries are appended automatically.
 ### 2026-11-01
 
 - **PR #50**: Bump Repo Skills 0.24.7 -> 0.25.1
-
-### 2026-10-31
-
-- **PR #49**: refactor(sim): share Monte Carlo testbench helpers between generators
-- **PR #37**: feat: add README Reproduce section, PDK-free hygiene CI and item 10 attestation
-- **Issue #48** (closed): Consolidate duplicated Monte Carlo testbench helpers in bitcell and column generators
-- **Issue #28** (closed): T1 item 10 (repo hygiene): README reproduction for every record, PDK-free CI, --attest 10
 

@@ -2,6 +2,13 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-31
+
+- **PR #49**: refactor(sim): share Monte Carlo testbench helpers between generators
+- **PR #37**: feat: add README Reproduce section, PDK-free hygiene CI and item 10 attestation
+- **Issue #48** (closed): Consolidate duplicated Monte Carlo testbench helpers in bitcell and column generators
+- **Issue #28** (closed): T1 item 10 (repo hygiene): README reproduction for every record, PDK-free CI, --attest 10
+
 ### 2026-10-27
 
 - **PR #35**: feat: add SRAM periphery generator and compiled 256x32 macro netlist
