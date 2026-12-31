@@ -7,7 +7,7 @@ The generated region reflects the label state when the last update was prepared.
 Use its timestamp to compare the snapshot with live labels.
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-29T23:41:32Z (snapshot; compare against live labels)_
+_Generated: 2026-12-31T01:00:48Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -68,8 +68,7 @@ Issues carrying `loom:curated`.
 
 ## Proposed (Architect / Hermit)
 
-- **#354**: Pass PEX measurements directly to the column probe validator *(hermit)* *(held)*
-- **#365**: Finish rendering the column grid record before writing its archives *(hermit)*
+_None._
 
 ## Epics
 
@@ -88,6 +87,6 @@ _None._
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 4 |
-| Architect / Hermit proposals | 2 |
+| Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
