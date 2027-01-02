@@ -7,9 +7,11 @@ Usage: python3 -I layout/control/sdf/make_fv_request.py CASE [--pdk-dir DIR] [--
               whenever a file is written, so no materialized request keeps the
               placeholder (klt functional-verification has no --pdk flag)
   --out       request file to write. Default .fv-CASE.request.json beside the
-              base (gitignored), where the request's own relative paths (netlist,
-              SDF, bench) resolve as committed. Requests written elsewhere use
-              absolute input paths. `-` prints the template-relative JSON to stdout.
+              base (gitignored). Directory symlinks to the base keep relative
+              inputs. If the output name or its target is elsewhere, inputs
+              are absolute. Pass the printed, resolved filename to klt so it
+              resolves ../ paths from the correct directory. `-` prints the
+              template-relative JSON to stdout.
 
 fv.request.json.in is the whole request minus `options.sdf`: the routed netlist,
 the sky130_fd_sc_hd models, the cocotb bench and the SRAM geometry and seeds
@@ -112,7 +114,8 @@ def main(argv=None):
         "--out",
         metavar="FILE",
         help="request file to write (default .fv-CASE.request.json beside the base). "
-        "Files written elsewhere use absolute input paths. Use - for stdout.",
+        "Inputs are absolute if the name or target is elsewhere. "
+        "Pass the printed, resolved filename to klt. Use - for stdout.",
     )
     args = parser.parse_args(argv)
     out = (
@@ -138,11 +141,14 @@ def main(argv=None):
         sys.stdout.write(render(request))
     else:
         path = pathlib.Path(out)
-        if path.parent.absolute() != HERE:
-            anchor_inputs(request)
         path.parent.mkdir(parents=True, exist_ok=True)
+        resolved = path.resolve()
+        # A consumer can open a file symlink by either name and use that
+        # name's directory as the base for relative inputs.
+        if path.parent.resolve() != HERE or resolved.parent != HERE:
+            anchor_inputs(request)
         path.write_text(render(request))
-        print(f"make_fv_request.py: {args.case} -> {out}")
+        print(f"make_fv_request.py: {args.case} -> {resolved}")
     return 0
 
 

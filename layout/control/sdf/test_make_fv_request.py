@@ -22,6 +22,9 @@ suite holds that derivation to what it replaced:
   beside the base, and run_functional_sdf.sh runs each derived case in its role.
 - the generator refuses a base that annotates, and the CLI refuses to write a
   request that still carries the PDK placeholder.
+- the CLI prints the resolved request path for klt. Directory symlinks to the
+  template directory preserve relative inputs, but a file symlink crossing
+  that directory's boundary needs absolute inputs in either direction (#377).
 
 Every probe runs on a throwaway copy; nothing inside the repository is written.
 """
@@ -119,6 +122,20 @@ def base_revision_request(case, pdk_dir=None):
     return json.loads(text)
 
 
+def repository_inputs(request):
+    """The request's paths that are relative beside the base and absolute
+    elsewhere: the non-PDK sources, the bench search path and the SDF file."""
+    paths = [
+        path
+        for path, original in zip(request["sources"], BASE_REVISION_REQUEST["sources"])
+        if not original.startswith(PDK_TOKEN)
+    ]
+    paths.append(request["testbench"]["search_path"])
+    if "sdf" in request["options"]:
+        paths.append(request["options"]["sdf"]["file"])
+    return paths
+
+
 class DerivedRequestsMatchBaseRevision(unittest.TestCase):
     def test_case_set_is_the_base_revision_template_set(self):
         self.assertEqual(
@@ -214,11 +231,14 @@ class GeneratorRefusesAnnotatingBase(unittest.TestCase):
 
 class Cli(unittest.TestCase):
     def setUp(self):
-        tmp = pathlib.Path(tempfile.mkdtemp(prefix="fv-request-"))
-        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        shutil.copy(GENERATOR, tmp / GENERATOR.name)
-        (tmp / fv.BASE_NAME).write_text((SDF_DIR / fv.BASE_NAME).read_text())
-        self.dir = tmp
+        self.root = pathlib.Path(tempfile.mkdtemp(prefix="fv-request-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.dir = self.root / "real"
+        self.dir.mkdir()
+        self.away = self.root / "away"
+        self.away.mkdir()
+        shutil.copy(GENERATOR, self.dir / GENERATOR.name)
+        (self.dir / fv.BASE_NAME).write_text((SDF_DIR / fv.BASE_NAME).read_text())
 
     def write_base(self, text):
         (self.dir / fv.BASE_NAME).write_text(text)
@@ -233,6 +253,16 @@ class Cli(unittest.TestCase):
             check=False,
         )
 
+    def generate_file(self, case, out, *, generator=None, pdk_dir=PDK_DIR):
+        """Check the filename handed to klt and read the request from there."""
+        target = out.resolve()
+        result = self.run_cli(
+            case, "--pdk-dir", pdk_dir, "--out", out, generator=generator
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, f"make_fv_request.py: {case} -> {target}\n")
+        return json.loads(target.read_text())
+
     def assert_nothing_written(self):
         self.assertEqual(
             sorted(p.name for p in self.dir.iterdir()),
@@ -241,12 +271,53 @@ class Cli(unittest.TestCase):
         )
 
     def test_writes_requested_file(self):
-        out = self.dir / "custom.json"
-        result = self.run_cli(SS, "--pdk-dir", PDK_DIR, "--out", str(out))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            json.loads(out.read_text()), base_revision_request(SS, PDK_DIR)
-        )
+        request = self.generate_file(SS, self.dir / "custom.json")
+        self.assertEqual(request, base_revision_request(SS, PDK_DIR))
+
+    def test_symlinked_base_directory_keeps_relative_inputs(self):
+        """`--out` reaching the template directory through a directory symlink
+        writes what the real path writes: relative repository inputs, absolute
+        PDK models and no options.sdf for the control (#377)."""
+        # Put the link under a different parent so klt's lexical handling of
+        # ../sram_ctrl_routed.v would point elsewhere through the alias.
+        link = self.away / "link"
+        link.symlink_to(self.dir, target_is_directory=True)
+        for case in BASE_REVISION_REQUESTS:
+            for directory in (self.dir, link):
+                with self.subTest(case=case, directory=directory):
+                    out = directory / f"{case}-{directory.name}.json"
+                    request = self.generate_file(
+                        case, out, generator=directory / GENERATOR.name
+                    )
+                    self.assertEqual(request, base_revision_request(case, PDK_DIR))
+
+    def test_symlink_to_elsewhere_still_anchors_inputs(self):
+        """Only a symlink to the template directory is beside the base: a request
+        written through any other symlink is relocated and keeps absolute inputs."""
+        link = self.root / "away-link"
+        link.symlink_to(self.away.name, target_is_directory=True)
+        direct = self.generate_file(SS, self.away / "nested/a.json", generator=GENERATOR)
+        linked = self.generate_file(SS, link / "nested/b.json", generator=GENERATOR)
+        self.assertEqual(direct, linked)
+        for path in repository_inputs(linked):
+            self.assertTrue(pathlib.Path(path).is_absolute(), path)
+            self.assertTrue(pathlib.Path(path).exists(), path)
+
+    def test_file_symlink_crossing_the_base_directory_anchors_inputs(self):
+        original = base_revision_request(SS, PDK_DIR)
+        anchored = [str((self.dir / p).resolve()) for p in repository_inputs(original)]
+        for link, target, beside in (
+            (self.dir / "local.json", self.dir / "local-target.json", True),
+            (self.dir / "out.json", self.away / "target.json", False),
+            (self.away / "in.json", self.dir / "target.json", False),
+        ):
+            with self.subTest(link=link, target=target):
+                link.symlink_to(target)
+                request = self.generate_file(SS, link)
+                if beside:
+                    self.assertEqual(request, original)
+                else:
+                    self.assertEqual(repository_inputs(request), anchored)
 
     def test_relocated_request_resolves_all_inputs(self):
         pdk = self.dir / "sky130A"
@@ -258,11 +329,9 @@ class Cli(unittest.TestCase):
         for case in BASE_REVISION_REQUESTS:
             with self.subTest(case=case):
                 out = self.dir / "scratch/nested" / f"{case}.json"
-                result = self.run_cli(
-                    case, "--pdk-dir", pdk.name, "--out", out, generator=GENERATOR
+                request = self.generate_file(
+                    case, out, generator=GENERATOR, pdk_dir=pdk.name
                 )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                request = json.loads(out.read_text())
                 original = base_revision_request(case, str(pdk))
                 self.assertEqual(len(request["sources"]), len(original["sources"]))
                 for path, expected in zip(request["sources"], original["sources"]):
