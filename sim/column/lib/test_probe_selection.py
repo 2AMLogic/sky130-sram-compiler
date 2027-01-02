@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""PDK-free wrapper regression: python3 -I sim/column/lib/test_probe_selection.py"""
+"""PDK-free generator and wrapper tests: python3 -I sim/column/lib/test_probe_selection.py"""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
+MACRO = "design/compiler/macro/sram_256x32_m4.spice"
 TRANSIENT = ["col_read0", "col_read1", "col_write0", "col_write1", "col_write0_nowen"]
 
 # The wrappers call this entry point in the temporary repo. Extend the real
@@ -74,6 +77,39 @@ with open(os.environ["CHECKS"], "a") as log:
 """
 
 
+class ColumnGeneratorTest(unittest.TestCase):
+    def test_one_macro_snapshot_per_build(self):
+        macro = ROOT / MACRO
+        source = macro.read_text()
+        read_text = Path.read_text
+        reads = []
+
+        def changing_macro(path, *args, **kwargs):
+            if path != macro:
+                return read_text(path, *args, **kwargs)
+            width = "0.42" if not reads else "0.43"
+            reads.append(width)
+            return re.sub(r"^(XMPL .* W=)[\d.]+", rf"\g<1>{width}", source, flags=re.M)
+
+        lib = str(Path(__file__).resolve().parent)
+        with patch.object(sys, "path", [lib, *sys.path]), patch.object(Path, "read_text", changing_macro):
+            import make_column_tb as gen
+
+            self.assertEqual(reads, [])
+            for build, width in enumerate(("0.42", "0.43"), start=1):
+                with patch.object(gen, "files", {}) as files:
+                    gen.build()
+                self.assertEqual(len(reads), build)
+                for mode in ("read", "hold"):
+                    for bench, count in [(f"{mode}_snm", 1), (f"mc_{mode}_snm", 2), (f"mc_{mode}_snm_neg", 2)]:
+                        name = f"tb/col_{bench}.sp"
+                        widths = re.findall(r"^XMP[ab]? .* w=([\d.]+)", files[name], re.M)
+                        self.assertEqual(widths, [width] * count, name)
+                flat = files[f"tb/pex/{gen.SLICE_TOP}.spice"]
+                widths = re.findall(r"^Xxc\d+_\d+\.MPL .* W=([\d.]+)", flat, re.M)
+                self.assertEqual(widths, [width] * (gen.ROWS * gen.COLS))
+
+
 class ProbeSelectionTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -84,7 +120,7 @@ class ProbeSelectionTest(unittest.TestCase):
         lib.mkdir(parents=True)
         for name in ("run.sh", "run_pex.sh"):
             shutil.copy(ROOT / "sim/column" / name, self.column / name)
-        for path in ("sim/bitcell/lib/tb_common.py", "design/compiler/macro/sram_256x32_m4.spice"):
+        for path in ("sim/bitcell/lib/tb_common.py", MACRO):
             (self.root / path).parent.mkdir(parents=True)
             shutil.copy(ROOT / path, self.root / path)
         shutil.copy(ROOT / "sim/column/lib/make_column_tb.py", lib / "column_generator.py")

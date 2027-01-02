@@ -98,17 +98,16 @@ def batch_block(req, poll_timeout_s):
             "poll_timeout_s": poll_timeout_s}
 
 
-def macro_subckt(name):
-    text = (root / MACRO).read_text()
+def macro_subckt(text, name):
     m = re.search(rf"^\.subckt {name} .*?^\.ends", text, re.S | re.M)
     if not m:
         sys.exit(f"make_column_tb: subckt {name} not found in {MACRO}")
     return m.group(0)
 
 
-def bitcell_devices():
+def bitcell_devices(macro):
     """(model, W, L) of the pull-up, pull-down and access device of the macro's bitcell_6t."""
-    body = macro_subckt("bitcell_6t")
+    body = macro_subckt(macro, "bitcell_6t")
     out = {}
     for key, inst in (("pu", "XMPL"), ("pd", "XMNL"), ("ax", "XMAL")):
         m = re.search(rf"^{inst} \S+ \S+ \S+ \S+ sky130_fd_pr__(\w+) L=([\d.]+) W=([\d.]+)", body, re.M)
@@ -172,30 +171,15 @@ QNODE_MAP = (("v(xc0_0.q)", "v(q00)"), ("v(xc0_0.qb)", "v(qb00)"),
              ("v(xc0_1.q)", "v(q01)"), ("v(xc0_2.q)", "v(q02)"))
 
 
-def _subckt_def(name):
+def _subckt_def(macro, name):
     """(ports, device lines) of one subckt of the macro netlist, verbatim."""
-    body = macro_subckt(name).splitlines()
+    body = macro_subckt(macro, name).splitlines()
     ports = body[0].split()[2:]
     devs = [ln for ln in body[1:] if ln and not ln.startswith(("*", "."))]
     return ports, devs
 
 
-def _emit_inst(cell, inst, portmap, renames, out):
-    """Inline one instance of `cell` into `out`: its devices with port nets mapped through
-    `portmap` and every internal net renamed `<inst>.<net>` (or through `renames`)."""
-    ports, devs = _subckt_def(cell)
-    if set(portmap) != set(ports):
-        sys.exit(f"make_column_tb: {cell} port map {sorted(portmap)} != ports {sorted(ports)}")
-    for dev in devs:
-        toks = dev.split()
-        mi = next((i for i, t in enumerate(toks[1:]) if t in PDK_LEAVES), None)
-        if mi is None or mi != 4:            # every PDK leaf here is a 4-terminal d,g,s,b call
-            sys.exit(f"make_column_tb: unexpected device line in {cell}: {dev}")
-        nodes = [portmap.get(n, renames.get(f"{inst}.{n}", f"{inst}.{n}")) for n in toks[1:1 + mi]]
-        out.append(f"X{inst}.{toks[0][1:]} " + " ".join(nodes) + " " + " ".join(toks[1 + mi:]))
-
-
-def slice_dut():
+def slice_dut(macro):
     """The bench bit slice as ONE flat subckt: same cells, same nets as slice_netlist(),
     with every leaf subckt of the compiled macro inlined by the generator (nothing is
     hand-copied) so `klt pex` has a single `.include` to swap for the flat extraction."""
@@ -207,6 +191,24 @@ def slice_dut():
          "* matches this netlist by LVS is design/compiler/gen_layout.py::build_bench_slice."]
     L.append(".subckt " + SLICE_TOP + " " + " ".join(SLICE_PINS))
     p = {n: n.lower() for n in SLICE_PINS}       # pin -> body net (VSS is tied by the bench)
+    leaves = {}
+
+    def emit_inst(cell, inst, portmap, renames=None):
+        """Reuse the leaf definition but map ports and internal nets for each instance."""
+        if cell not in leaves:
+            leaves[cell] = _subckt_def(macro, cell)
+        ports, devs = leaves[cell]
+        if set(portmap) != set(ports):
+            sys.exit(f"make_column_tb: {cell} port map {sorted(portmap)} != ports {sorted(ports)}")
+        renames = renames or {}
+        for dev in devs:
+            toks = dev.split()
+            mi = next((i for i, t in enumerate(toks[1:]) if t in PDK_LEAVES), None)
+            if mi is None or mi != 4:            # every PDK leaf here is a 4-terminal d,g,s,b call
+                sys.exit(f"make_column_tb: unexpected device line in {cell}: {dev}")
+            nodes = [portmap.get(n, renames.get(f"{inst}.{n}", f"{inst}.{n}")) for n in toks[1:1 + mi]]
+            L.append(f"X{inst}.{toks[0][1:]} " + " ".join(nodes) + " " + " ".join(toks[1 + mi:]))
+
     for r in range(ROWS):
         for c in range(COLS):
             pm = {"BL": f"bl{c}", "BLB": f"blb{c}", "WL": "wl0" if r == 0 else "wlo",
@@ -218,23 +220,23 @@ def slice_dut():
                 rn = {"xc0_1.Q": p["Q01"]}
             elif (r, c) == (0, 2):
                 rn = {"xc0_2.Q": p["Q02"]}
-            _emit_inst("bitcell_6t", f"xc{r}_{c}", pm, rn, L)
+            emit_inst("bitcell_6t", f"xc{r}_{c}", pm, rn)
     for c in range(COLS):
-        _emit_inst("sram_precharge", f"xpch{c}",
-                   {"BL": f"bl{c}", "BLB": f"blb{c}", "PCHB": p["PCHB"], "VDD": p["VDD"]}, {}, L)
-        _emit_inst("sram_colmux", f"xcm{c}",
-                   {"BL": f"bl{c}", "BLB": f"blb{c}", "SBL": p["SBL"], "SBLB": p["SBLB"],
-                    "SEL": f"cs{c}", "VSS": p["VSS"]}, {}, L)
-    _emit_inst("sram_senseamp", "xsa",
-               {"SBL": p["SBL"], "SBLB": p["SBLB"], "SAE": p["SAE"], "SAEB": "saeb",
-                "DOUT": p["DOUT"], "VDD": p["VDD"], "VSS": p["VSS"]}, {}, L)
-    _emit_inst("sram_wdrv", "xwd",
-               {"SBL": p["SBL"], "SBLB": p["SBLB"], "DIN": p["DIN"], "WEN": p["WEN"],
-                "VDD": p["VDD"], "VSS": p["VSS"]}, {}, L)
-    _emit_inst("sram_inv", "xsainv",
-               {"A": p["SAE"], "Y": "saeb", "VDD": p["VDD"], "VSS": p["VSS"]}, {}, L)
-    _emit_inst("sram_wldrv", "xwldrv",
-               {"A": p["WLIN0"], "Y": "wl0", "VDD": p["VDD"], "VSS": p["VSS"]}, {}, L)
+        emit_inst("sram_precharge", f"xpch{c}",
+                  {"BL": f"bl{c}", "BLB": f"blb{c}", "PCHB": p["PCHB"], "VDD": p["VDD"]})
+        emit_inst("sram_colmux", f"xcm{c}",
+                  {"BL": f"bl{c}", "BLB": f"blb{c}", "SBL": p["SBL"], "SBLB": p["SBLB"],
+                   "SEL": f"cs{c}", "VSS": p["VSS"]})
+    emit_inst("sram_senseamp", "xsa",
+              {"SBL": p["SBL"], "SBLB": p["SBLB"], "SAE": p["SAE"], "SAEB": "saeb",
+               "DOUT": p["DOUT"], "VDD": p["VDD"], "VSS": p["VSS"]})
+    emit_inst("sram_wdrv", "xwd",
+              {"SBL": p["SBL"], "SBLB": p["SBLB"], "DIN": p["DIN"], "WEN": p["WEN"],
+               "VDD": p["VDD"], "VSS": p["VSS"]})
+    emit_inst("sram_inv", "xsainv",
+              {"A": p["SAE"], "Y": "saeb", "VDD": p["VDD"], "VSS": p["VSS"]})
+    emit_inst("sram_wldrv", "xwldrv",
+              {"A": p["WLIN0"], "Y": "wl0", "VDD": p["VDD"], "VSS": p["VSS"]})
     L += [".ends", ""]
     return "\n".join(L)
 
@@ -384,9 +386,8 @@ def write_tb(bit, wen=True, dut=None, pex=False):
 
 
 # ------------------------------------------------------------------ SNM benches
-def snm_tb(mode, pair):
-    dv = bitcell_devices()
-    (pm, pw, pl), (nm, nw, nl), (am, aw, al) = dv["pu"], dv["pd"], dv["ax"]
+def snm_tb(mode, pair, devices):
+    (pm, pw, pl), (nm, nw, nl), (am, aw, al) = devices["pu"], devices["pd"], devices["ax"]
     wl = "vdd" if mode == "read" else "0"
     L = [f"* In-situ {mode.upper()} SNM: decoupled half cell(s) {'(two independently mismatched)' if pair else ''}",
          "* whose bit line is the real column bl0 of the 64 x 4 bit slice: sram_precharge ON (PCHB = 0) and 63 further",
@@ -440,15 +441,16 @@ def transient_tb(name, **kw):
     return write_tb(int(name[-1]), **kw)
 
 
-def build_snm():
+def build_snm(devices):
     sweep = SNM_SWEEP
     keep = SNM_SAVE
     keep2 = {"save_vectors": ["v(in)", "v(outa)", "v(outb)"]}
     trip = SNM_TRIP
     for mode in ("read", "hold"):
-        files[f"tb/col_{mode}_snm.sp"] = snm_tb(mode, False)
-        files[f"tb/col_mc_{mode}_snm.sp"] = snm_tb(mode, True)
-        files[f"tb/col_mc_{mode}_snm_neg.sp"] = with_params(snm_tb(mode, True), mm_scale_params(NEG_SCALE))
+        files[f"tb/col_{mode}_snm.sp"] = snm_tb(mode, False, devices)
+        pair = snm_tb(mode, True, devices)
+        files[f"tb/col_mc_{mode}_snm.sp"] = pair
+        files[f"tb/col_mc_{mode}_snm_neg.sp"] = with_params(pair, mm_scale_params(NEG_SCALE))
         r = base_req(f"col_{mode}_snm.sp", sweep, trip, keep)
         r["options"]["timeout_s"] = SNM_TIMEOUT_S
         r["batch"] = batch_block(r, 5400)
@@ -469,8 +471,10 @@ def build_snm():
 
 
 def build():
+    # The SNM fixtures and the flat slice must see the same macro, even if it is regenerated mid-build.
+    macro = (root / MACRO).read_text()
     # Probe listing follows generation order: read/hold SNM, then the transient sequence.
-    build_snm()
+    build_snm(bitcell_devices(macro))
     benches = {name: transient_tb(name) for name in TRANSIENT}
     save = {"col_read0": ["v(wl0)", "v(sae)", "v(dout)", "v(sbl)", "v(sblb)", "v(xc0_0.q)", "v(xc0_0.qb)"]}
     save["col_read1"] = save["col_read0"]
@@ -490,7 +494,7 @@ def build():
     # PEX benches (#209): the same ladders, stimuli and controls, with the LVS-matched DUT
     # behind the one `.include` line `klt pex` swaps for the extracted netlist. Probe-only
     # (single corner, local): the post-layout corner grids are future work.
-    files[f"tb/pex/{SLICE_TOP}.spice"] = slice_dut()
+    files[f"tb/pex/{SLICE_TOP}.spice"] = slice_dut(macro)
     mapq = lambda s: functools.reduce(lambda a, kv: a.replace(*kv), QNODE_MAP, s)
     for name in TRANSIENT:
         body, meas, tmax = transient_tb(name, dut=slice_instance(), pex=True)
