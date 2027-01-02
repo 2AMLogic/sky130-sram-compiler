@@ -8,8 +8,10 @@ Usage: python3 -I layout/control/sdf/make_fv_request.py CASE [--pdk-dir DIR] [--
               placeholder (klt functional-verification has no --pdk flag)
   --out       request file to write. Default .fv-CASE.request.json beside the
               base (gitignored), where the request's own relative paths (netlist,
-              SDF, bench) resolve as committed. Requests written elsewhere use
-              absolute input paths. `-` prints the template-relative JSON to stdout.
+              SDF, bench) resolve as committed. "Beside" follows symlinks: any
+              spelling of this directory keeps the relative paths. Requests
+              written elsewhere use absolute input paths. `-` prints the
+              template-relative JSON to stdout.
 
 fv.request.json.in is the whole request minus `options.sdf`: the routed netlist,
 the sky130_fd_sc_hd models, the cocotb bench and the SRAM geometry and seeds
@@ -138,7 +140,7 @@ def main(argv=None):
         sys.stdout.write(render(request))
     else:
         path = pathlib.Path(out)
-        if path.parent.absolute() != HERE:
+        if path.resolve().parent != HERE:
             anchor_inputs(request)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(render(request))
