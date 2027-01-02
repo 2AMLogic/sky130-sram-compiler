@@ -33,9 +33,8 @@ def rotated(pts):
     return sorted(((x - y) / r2, (x + y) / r2) for x, y in pts)
 
 
-def at(rot, u):
-    us = [p[0] for p in rot]
-    i = bisect.bisect_left(us, u)
+def at(rot, axis, u):
+    i = bisect.bisect_left(axis, u)
     if i <= 0:
         return rot[0][1]
     if i >= len(rot):
@@ -54,9 +53,11 @@ def eyes(pts1, pts2=None, n=4000):
     """
     r1 = rotated(pts1)
     r2 = rotated(pts2 if pts2 is not None else pts1)
-    umax = max(abs(r1[0][0]), abs(r1[-1][0]), abs(r2[0][0]), abs(r2[-1][0]))  # `at` clamps beyond a curve end
+    axis1 = [p[0] for p in r1]
+    axis2 = [p[0] for p in r2]
+    umax = max(abs(axis1[0]), abs(axis1[-1]), abs(axis2[0]), abs(axis2[-1]))  # `at` clamps beyond a curve end
     us = [-umax + 2 * umax * k / n for k in range(n + 1)]
-    d = [at(r1, u) - at(r2, -u) for u in us]
+    d = [at(r1, axis1, u) - at(r2, axis2, -u) for u in us]
     # sign changes of D, ignoring samples inside the flat, saturated tails (|D| ~ 0)
     nz = [(i, x > 0) for i, x in enumerate(d) if abs(x) > 1e-4]
     cross = [nz[k][0] for k in range(len(nz) - 1) if nz[k][1] != nz[k + 1][1]]
