@@ -25,7 +25,7 @@ def load(path, cell):
     return new, new.cell(cell)
 
 
-def strip(layout, cell, lp):
+def strip(layout, lp):
     li = layout.find_layer(*lp)
     if li is None:
         return
@@ -51,13 +51,13 @@ bb = t.dbbox()
 save(l, "foundry_with_marker")
 
 l, t = load(sram, CELL)
-strip(l, t, MARK)
+strip(l, MARK)
 save(l, "foundry_marker_stripped")
 
 # partial: marker clipped to the left half of the cell bbox
 l, t = load(sram, CELL)
 mid = (bb.left + bb.right) / 2
-strip(l, t, MARK)
+strip(l, MARK)
 t.shapes(l.layer(*MARK)).insert(db.DBox(bb.left, bb.bottom, mid, bb.top))
 save(l, "foundry_marker_partial")
 
@@ -69,7 +69,7 @@ LC = "sky130_fd_sc_hd__nand2_1"
 def logic(name, box):
     l, t = load(hd, LC)
     for lp in STDC + [MARK]:
-        strip(l, t, lp)
+        strip(l, lp)
     b = t.dbbox()
     if box:
         add_marker(l, t, box(b))
