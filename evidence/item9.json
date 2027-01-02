@@ -115,7 +115,7 @@
         "role": "testbench",
         "path": "sim/bitcell/lib/snm_from_artifacts.py",
         "passed": true,
-        "content_hash": "sha256:992d4a396b927f5562452aec06560083f2379cd3b0b58ddeee5a19d6ff5f6c70"
+        "content_hash": "sha256:ac6526a2ce417b663fc702050922ff9e203c604dc9c9d7e2655ad45aa9d8a5fe"
       },
       {
         "check": "present",
