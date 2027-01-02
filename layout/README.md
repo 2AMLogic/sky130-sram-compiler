@@ -175,11 +175,18 @@ those issues' records.
 | `sta.request.json` | the `klt sta` request (def mode, `spef`, `sdf: true`, one corner) |
 | `run_sta_sdf.sh` | regenerates the per-corner SDFs from the committed DEF + SPEF |
 | `fv.request.json.in` | the one `klt functional-verification` request template: the cocotb bench (`rtl/tb/cocotb/`, unmodified) against the routed netlist, with no `options.sdf` — as committed it is the unannotated negative control. `@SKY130_VARIANT_DIR@` is substituted when a case is generated (the verb has no `--pdk` flag) |
-| `make_fv_request.py` | derives the three cases from the same netlist, cell models, bench, geometry and seeds. It adds `options.sdf` for `fv-sdf-tt` (`sram_ctrl.tt_025C_1v80.sdf`, `typ`, `dut`) and `fv-sdf-ss` (`sram_ctrl.ss_n40C_1v28.sdf`, `typ`, `dut`) and omits the key for `fv-zero-delay-tt`. Requests written beside the base keep their template-relative paths. Requests written elsewhere with `--out FILE` use absolute input paths. CI runs `test_make_fv_request.py` to compare all three cases with the original templates without a PDK. |
+| `make_fv_request.py` | derives the three cases from the same netlist, cell models, bench, geometry and seeds. It adds `options.sdf` for `fv-sdf-tt` (`sram_ctrl.tt_025C_1v80.sdf`, `typ`, `dut`) and `fv-sdf-ss` (`sram_ctrl.ss_n40C_1v28.sdf`, `typ`, `dut`) and omits the key for `fv-zero-delay-tt`. CI runs `test_make_fv_request.py` to compare all three cases with the original templates without a PDK. |
 | `run_functional_sdf.sh` | Uses `make_fv_request.py` and checks the reviewed SDF exports, then each generated request and returned report with `check_fv_annotation.py`. By default it writes `item7-digital.json`, `item7-digital-ss-n40C-1v28.json` and `item7-digital-unannotated.json` under `evidence/`. Use `--out-dir <dir>` for a rerun. Relative destinations start at the caller’s working directory. See `evidence/item7-digital-record-20261120.md` and `evidence/item7-digital-isolation-20261213.md`. |
 | `check_fv_annotation.py` | the check the full runner and the replay apply to every case. An annotated request must name the reviewed export with delay mode `typ`, scope `dut` and all entries, and pass no `options.build_args`: klt appends them after its own `-T typ`, so a later `-T` changes the simulated delays under a report that still says `typ`. An annotated report must name that export itself — the absolute path klt 0.9.0 reports, or the repository path and SHA-256 later releases report — not a same-named file elsewhere. The zero-delay request omits `options.sdf`. Its report must contain an explicit `"sdf": null` in its environment object. A full report must record a pass or failure for each of the five controller tests. Replay and trace reports must record their single expected vector. |
 | `test_first_divergence.py`, `replay_first_divergence.py` | reduced single-vector cocotb regression and `klt functional-verification` replay isolating the first `ss_n40C_1v28` divergence (`write_read_walk`, `we=1, addr=0x00, din=0x5A5A5A5A`, `t = 31 ns`) against the unannotated and `tt_025C_1v80` runs plus live negative annotation controls (#313) |
 | `test_functional_sdf_gate.py` | PDK-free regression suite (CI item-10 `sdf-annotation-gate`) covering the full runner’s evidence-preservation checks, the request and report rules of `check_fv_annotation.py` in both entry points, and the diagnostic expected for each negative control |
+
+When using `make_fv_request.py --out FILE`, pass the resolved filename printed
+after `->` to `klt functional-verification`. A directory symlink to `sdf/` keeps
+the template's relative paths, but klt 0.9.0 interprets `../sram_ctrl_routed.v`
+relative to the directory name it receives. If either the request filename or
+its symlink target lies outside `sdf/`, the generator uses absolute input paths
+so either name works.
 
 Everything in `sdf/` is tied to the placeholder 10 ns clock (#40); a re-route
 regenerates it (see the record).
