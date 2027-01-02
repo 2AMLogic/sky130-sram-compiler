@@ -297,7 +297,7 @@
         "role": "testbench",
         "path": "sim/column/lib/make_column_tb.py",
         "passed": true,
-        "content_hash": "sha256:9b00b610372da6e57256b0168e09beec9297f431a1b40bc09104aeb5ad30f23f"
+        "content_hash": "sha256:40348b74a3dfea52f450337d3a7d7c5efad8aa81cd6c6cd9324a4ee54abf252c"
       },
       {
         "check": "present",
